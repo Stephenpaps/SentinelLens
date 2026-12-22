@@ -25,8 +25,13 @@ Last working date: 2026-12-23
   - expanded `.gitignore` for databases, environment files, IDE files, and caches
 - Staged and committed approved project files with initial commit message
   `Initial release: SentinelLens telemetry foundation`.
-- No GitHub remote existed, so no push was attempted or performed. The user
-  must provide the repository URL and confirm visibility before pushing.
+- After explicit user confirmation of public visibility, created the public
+  GitHub repository `Stephenpaps/SentinelLens`, added `origin`, renamed the
+  local branch from `master` to `main`, and pushed `main` with upstream
+  tracking.
+- Updated README and project-memory documents with publication details; this
+  follow-up documentation commit is pushed to the same public repository.
+- No Milestone 2 code was started.
 
 ## Files created or modified today
 
@@ -41,10 +46,12 @@ Created:
 - `docs/SESSION_HANDOVER.md`
 
 Modified:
-- `README.md` (was empty; now complete project guide)
+- `README.md` (was empty; completed project guide, then added public repository URL and setup clone command)
 - `AGENTS.md` (expanded permanent project instructions)
-- `docs/learning_journal.md` (appended Milestone 1 and publication notes)
+- `docs/learning_journal.md` (appended Milestone 1, publication, and memory notes)
 - `.gitignore` (added database sidecars, `.env.*`, IDE files, caches)
+- `PROJECT_STATUS.md` (updated publication status after push)
+- `docs/SESSION_HANDOVER.md` (updated stopping point and next task after push)
 - `src/data/generate.py` was **not modified**.
 - `app.py` remains an empty placeholder; no Milestone 2 code was added.
 
@@ -59,12 +66,18 @@ git branch --show-current
 git log --oneline --decorate -5
 git remote -v
 git check-ignore -v data/sentinel_lens.db data/raw/telemetry.csv
+git branch -m main
+git remote add origin https://github.com/Stephenpaps/SentinelLens.git
+git push -u origin main
+git ls-remote --heads origin
 ```
 
-Additional README verification commands were run for generation, import, test
-execution, and SQLite inspection. The local environment does not have the
-`sqlite3` CLI installed, so the README documents inspection using Python's
-standard-library `sqlite3` module instead.
+GitHub authentication was supplied by the existing VS Code Git credential
+bridge without printing or storing the token in the repository. GitHub CLI
+(`gh`) was not installed, so the public repository was created with the GitHub
+REST API using `curl` and the existing credential, then verified before the
+initial push. The `sqlite3` CLI was also unavailable; README uses Python's
+standard library instead.
 
 ## Tests executed and results
 
@@ -91,16 +104,17 @@ standard-library `sqlite3` module instead.
 
 ## Git commit and push status
 
-- Branch: `master`
+- Repository: <https://github.com/Stephenpaps/SentinelLens>
+- Visibility: Public
+- Current branch: `main`, tracking `origin/main`
 - Initial commit: `Initial release: SentinelLens telemetry foundation`
-- Commit hash: verify with `git log -1 --format=%H`
-- Remote `origin`: none configured
-- Push: **not performed**. Do not push until the user provides the intended
-  GitHub repository URL and confirms repository visibility. Never create a
-  public repository or force-push without explicit approval.
-- Note: local Git author configuration is currently `Your Name
-  <you@example.com>`; confirm with the user before pushing if commit authorship
-  needs correcting.
+- Initial commit hash: `9fa03bad9bb882caa6c9b78b5bc6341f38336abd`
+- Push: **successful** on 2026-12-23
+- A follow-up commit updates project memory with these publication details;
+  verify the exact current HEAD with `git log -1 --format=%H`.
+- Do not force-push or rewrite published history without explicit user approval.
+- Note: published commits use the existing local author configuration
+  `Your Name <you@example.com>`; history was not rewritten.
 
 ## Errors and unresolved issues
 
@@ -108,33 +122,30 @@ standard-library `sqlite3` module instead.
   `OFFSET` without `LIMIT` failed with a syntax error. Fixed by using
   `LIMIT -1 OFFSET ?` when no limit is provided; tests now pass.
 - The `sqlite3` command-line client is unavailable in this environment; README
-  uses Python's `sqlite3` module instead.
-- No GitHub remote exists, so publication is pending user input.
+  uses Python's built-in `sqlite3` module instead.
+- GitHub CLI (`gh`) was unavailable; publication used the existing VS Code Git
+  credential bridge and GitHub REST API without exposing the token.
+- Published commits use the placeholder author `Your Name <you@example.com>`;
+  remote history will not be rewritten without explicit approval.
 - No unresolved code failures.
 
 ## Exact next task
 
-Wait for the user to provide the GitHub repository URL and confirm visibility.
-Then verify the remote URL, push the existing initial commit without force, and
-update this handover with the push result. Do **not** start Milestone 2 until
-the user explicitly authorizes it.
+Repository publication is complete. Wait for explicit user authorization before
+starting **Milestone 2 — Streamlit monitoring dashboard backed by SQLite**.
+Do not begin dashboard development until authorized.
 
 ## Next OpenCode action
 
-If the user provides a GitHub URL and visibility confirmation:
-1. Inspect `git remote -v`.
-2. Add `origin` only if absent, using the supplied URL.
-3. Verify the URL and visibility instruction.
-4. Push `master` without force (`git push -u origin master`).
-5. Verify `git status` and update handover/publication status.
-
 If the user authorizes Milestone 2:
-1. Follow the session-start checklist in `AGENTS.md`.
+1. Follow the session-start checklist in `AGENTS.md` and verify the repository
+   state and latest commit.
 2. Explain the dashboard problem, approach, files, and any dependencies before
    code.
 3. Implement the read-only Streamlit dashboard and CSV upload flow incrementally
    using existing ingestion/storage modules.
 4. Do not add anomaly detection, Ollama, or telemetry-collection code yet.
+5. Update project memory and push normally after verification; never force-push.
 
 ## Decisions that must not change without asking the user
 
@@ -148,5 +159,5 @@ If the user authorizes Milestone 2:
 - ML detects, LLM explains; Ollama must be local and grounded; explanations are
   not verified facts.
 - Do not add new dependencies without explanation/approval.
-- Do not create or push to a public GitHub repository without explicit approval.
-- Do not begin Milestone 2 until authorized after this publication/memory stop.
+- Do not rewrite published Git history or force-push without explicit approval.
+- Do not begin Milestone 2 until explicitly authorized after publication.

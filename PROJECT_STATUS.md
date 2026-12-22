@@ -88,23 +88,27 @@ and live telemetry collection are planned for later milestones.
 
 ## GitHub publication status
 
-- Repository branch: `master` (no remote configured at last check).
-- Initial commit message: `Initial release: SentinelLens telemetry foundation`.
-- Commit hash: check `git log -1 --format=%H` (hash cannot be embedded in the
-  commit that creates this file).
-- Push status: **not pushed** — no `origin` remote is configured. A GitHub
-  repository URL and explicit visibility confirmation are required before
-  pushing.
+- Repository: <https://github.com/Stephenpaps/SentinelLens>
+- Repository name: `SentinelLens`
+- Visibility: Public
+- Default/working branch: `main` (tracks `origin/main`)
+- Initial commit message: `Initial release: SentinelLens telemetry foundation`
+- Initial commit hash: `9fa03bad9bb882caa6c9b78b5bc6341f38336abd`
+- Push status: **pushed successfully** on 2026-12-23
+- Remote URL: `https://github.com/Stephenpaps/SentinelLens.git`
+- A follow-up commit records these publication details in project memory and
+  README; inspect `git log -1 --format=%H` for the current HEAD.
 
 ## Known issues
 
-- No GitHub remote exists yet; push is pending user-provided URL and visibility.
 - Dashboard, anomaly detection, evaluation reporting, Ollama integration, and
   demo web telemetry collection are not implemented yet.
 - Generated CSV files and SQLite database are not versioned; recreate them
   after cloning.
 - Synthetic anomaly labels represent injected simulation scenarios, not real
   production defects.
+- The published commits use the existing local placeholder Git author
+  `Your Name <you@example.com>`; history was not rewritten.
 
 ## Next milestone
 
@@ -112,8 +116,7 @@ and live telemetry collection are planned for later milestones.
 
 ## Immediate next task
 
-1. Obtain the GitHub repository URL and visibility confirmation from the user,
-   add the remote, verify it, and push the initial commit.
-2. After explicit approval to begin Milestone 2, design and implement the
-   read-only Streamlit dashboard and CSV upload flow using the existing
-   ingestion and storage modules.
+Wait for explicit user authorization to begin Milestone 2. Then design and
+implement the read-only Streamlit dashboard and CSV upload flow using the
+existing ingestion and storage modules. Do not start Milestone 2 without
+approval.

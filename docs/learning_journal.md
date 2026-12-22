@@ -90,3 +90,39 @@ anomaly labels for later evaluation.
   visibility; no remote was configured, so nothing was pushed.
 - README commands must be verified against the actual implementation before
   publication.
+
+## GitHub publication and repository setup (2026-12-23)
+
+### What was completed
+
+- User explicitly confirmed a public GitHub repository named `SentinelLens`
+  with description: `Local ML-powered application telemetry monitoring and
+  anomaly detection platform.`
+- Ran a pre-publication safety review: no API keys, tokens, passwords, private
+  keys, `.env` files, real customer data, or confidential material were found
+  in tracked files. Generated CSVs, SQLite databases, virtual environment,
+  caches, and Aider files remained untracked and ignored.
+- Confirmed local repository had one commit (`9fa03ba`) and no remote.
+- Renamed the local default branch from `master` to `main`.
+- GitHub CLI was unavailable, so creation used the existing VS Code Git
+  credential bridge to authenticate GitHub REST API requests without printing
+  or storing the token in the repository.
+- Created the public repository at
+  <https://github.com/Stephenpaps/SentinelLens> with `auto_init=false` so remote
+  history would not conflict with the existing local commit.
+- Added `origin`:
+  `https://github.com/Stephenpaps/SentinelLens.git`
+- Pushed `main` with upstream tracking; verified remote `refs/heads/main`
+  matches local initial commit `9fa03bad9bb882caa6c9b78b5bc6341f38336abd`.
+- No force-push was used and no existing remote history was overwritten.
+
+### Key decisions
+
+- Public visibility required explicit user confirmation before creation.
+- Repository default branch is `main`.
+- Project memory is updated after publication with a normal follow-up commit,
+  preserving the original initial commit hash.
+- No credentials or tokens were written to docs, source, or Git config beyond
+  the standard HTTPS remote URL.
+- Commit author remains the existing local placeholder
+  `Your Name <you@example.com>`; history was not rewritten.

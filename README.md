@@ -1,5 +1,7 @@
 # SentinelLens
 
+Repository: <https://github.com/Stephenpaps/SentinelLens>
+
 SentinelLens is a local, privacy-conscious software QA monitoring project. It
 generates reproducible synthetic application telemetry, validates CSV files,
 stores events in SQLite, and provides a foundation for later anomaly detection
@@ -175,10 +177,10 @@ below use Python's built-in `sqlite3` module and require no extra package.
 
 ## Installation instructions for Kali Linux/Linux
 
-Clone or enter the repository:
+Clone the public repository:
 
 ```bash
-git clone <your-repository-url>
+git clone https://github.com/Stephenpaps/SentinelLens.git
 cd SentinelLens
 ```
 
@@ -409,7 +411,9 @@ If the database already exists, the importer safely skips duplicate records.
   rather than guessing or repairing them.
 - Generated CSV files and the SQLite database are not tracked in Git; recreate
   them with the commands above.
-- The project has not yet been pushed to a remote GitHub repository.
+- The public repository is published at
+  <https://github.com/Stephenpaps/SentinelLens>; generated data remains local
+  and untracked.
 
 ## Future roadmap
 
