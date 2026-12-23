@@ -6,6 +6,7 @@ labels cannot accidentally be selected as model features.
 
 from __future__ import annotations
 
+import math
 import sqlite3
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -49,6 +50,60 @@ class InsertSummary:
 
     inserted: int
     skipped: int
+
+
+@dataclass(frozen=True, slots=True)
+class TelemetryOverview:
+    """Read-only aggregate statistics for the dashboard overview.
+
+    Telemetry statistics come only from ``telemetry_events``. Evaluation
+    counts come only from the separate ``evaluation_labels`` table and are
+    named explicitly so they cannot be mistaken for telemetry features.
+    """
+
+    total_events: int
+    average_response_time_ms: float | None
+    total_error_count: int
+    events_with_errors: int
+    evaluation_label_count: int
+    evaluation_anomaly_count: int
+
+
+def _validate_limit_offset(limit: int | None, offset: int) -> None:
+    """Validate optional limit and offset arguments for query methods."""
+    if limit is not None:
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+            raise ValueError("limit must be a non-negative integer or None")
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise ValueError("offset must be a non-negative integer")
+
+
+def _escape_like(value: str) -> str:
+    """Escape SQL LIKE wildcard characters using ``!`` as the escape char."""
+    return value.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+
+
+def _validate_optional_text(value: str | None, name: str) -> str | None:
+    """Validate an optional filter string and return it stripped."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"{name} must be a string or None")
+    text = value.strip()
+    return text or None
+
+
+def _validate_response_bound(value: float | None, name: str) -> None:
+    """Validate an optional non-negative finite response-time bound."""
+    if value is None:
+        return
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(float(value))
+        or float(value) < 0
+    ):
+        raise ValueError(f"{name} must be a finite non-negative number or None")
 
 
 class TelemetryDatabase:
@@ -261,6 +316,203 @@ class TelemetryDatabase:
                 "SELECT COUNT(*) AS count FROM evaluation_labels"
             ).fetchone()
         return int(row["count"])
+
+    def fetch_overview(self) -> TelemetryOverview:
+        """Return dashboard overview aggregates from both tables.
+
+        Telemetry and evaluation-label aggregates are computed with separate
+        queries and kept as separate fields on the result. An empty database
+        returns zeros with ``average_response_time_ms`` set to ``None``.
+        """
+        with self._connection() as connection:
+            event_row = connection.execute(
+                """
+                SELECT
+                    COUNT(*) AS total_events,
+                    AVG(response_time_ms) AS average_response_time_ms,
+                    COALESCE(SUM(error_count), 0) AS total_error_count,
+                    COALESCE(
+                        SUM(CASE WHEN error_count > 0 THEN 1 ELSE 0 END), 0
+                    ) AS events_with_errors
+                FROM telemetry_events
+                """
+            ).fetchone()
+            label_row = connection.execute(
+                """
+                SELECT
+                    COUNT(*) AS evaluation_label_count,
+                    COALESCE(
+                        SUM(CASE WHEN is_anomaly = 1 THEN 1 ELSE 0 END), 0
+                    ) AS evaluation_anomaly_count
+                FROM evaluation_labels
+                """
+            ).fetchone()
+
+        average = event_row["average_response_time_ms"]
+        return TelemetryOverview(
+            total_events=int(event_row["total_events"]),
+            average_response_time_ms=(
+                float(average) if average is not None else None
+            ),
+            total_error_count=int(event_row["total_error_count"]),
+            events_with_errors=int(event_row["events_with_errors"]),
+            evaluation_label_count=int(label_row["evaluation_label_count"]),
+            evaluation_anomaly_count=(
+                int(label_row["evaluation_anomaly_count"])
+            ),
+        )
+
+    def query_events(
+        self,
+        *,
+        event_id_contains: str | None = None,
+        start_timestamp: str | None = None,
+        end_timestamp: str | None = None,
+        has_errors: bool | None = None,
+        min_response_time_ms: float | None = None,
+        max_response_time_ms: float | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[TelemetryEvent], int]:
+        """Return filtered, paginated telemetry events and the match count.
+
+        All filter values are passed as SQL parameters. Timestamps are
+        compared as normalized UTC ISO 8601 strings. The returned total
+        counts every matching event regardless of ``limit`` and ``offset``.
+        Evaluation-label fields are never selected or joined here.
+        """
+        _validate_limit_offset(limit, offset)
+        event_id_contains = _validate_optional_text(
+            event_id_contains, "event_id_contains"
+        )
+        start_timestamp = _validate_optional_text(
+            start_timestamp, "start_timestamp"
+        )
+        end_timestamp = _validate_optional_text(end_timestamp, "end_timestamp")
+        if (
+            start_timestamp is not None
+            and end_timestamp is not None
+            and start_timestamp > end_timestamp
+        ):
+            raise ValueError(
+                "start_timestamp must be earlier than or equal to end_timestamp"
+            )
+        if has_errors is not None and not isinstance(has_errors, bool):
+            raise ValueError("has_errors must be a bool or None")
+        _validate_response_bound(
+            min_response_time_ms, "min_response_time_ms"
+        )
+        _validate_response_bound(
+            max_response_time_ms, "max_response_time_ms"
+        )
+        if (
+            min_response_time_ms is not None
+            and max_response_time_ms is not None
+            and float(min_response_time_ms) > float(max_response_time_ms)
+        ):
+            raise ValueError(
+                "min_response_time_ms must be less than or equal to "
+                "max_response_time_ms"
+            )
+
+        clauses: list[str] = []
+        params: list[object] = []
+        if event_id_contains is not None:
+            clauses.append("event_id LIKE ? ESCAPE '!'")
+            params.append(f"%{_escape_like(event_id_contains)}%")
+        if start_timestamp is not None:
+            clauses.append("timestamp >= ?")
+            params.append(start_timestamp)
+        if end_timestamp is not None:
+            clauses.append("timestamp <= ?")
+            params.append(end_timestamp)
+        if has_errors is not None:
+            clauses.append("error_count > 0" if has_errors else "error_count = 0")
+        if min_response_time_ms is not None:
+            clauses.append("response_time_ms >= ?")
+            params.append(float(min_response_time_ms))
+        if max_response_time_ms is not None:
+            clauses.append("response_time_ms <= ?")
+            params.append(float(max_response_time_ms))
+
+        where_sql = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        select_sql = """
+            SELECT
+                event_id,
+                timestamp,
+                response_time_ms,
+                error_count,
+                request_volume,
+                cpu_utilization_pct,
+                memory_utilization_pct
+            FROM telemetry_events
+        """
+        with self._connection() as connection:
+            total_row = connection.execute(
+                f"SELECT COUNT(*) AS count FROM telemetry_events{where_sql}",
+                params,
+            ).fetchone()
+            total = int(total_row["count"])
+            if limit is None:
+                rows = connection.execute(
+                    f"{select_sql}{where_sql} "
+                    "ORDER BY timestamp, event_id LIMIT -1 OFFSET ?",
+                    (*params, offset),
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    f"{select_sql}{where_sql} "
+                    "ORDER BY timestamp, event_id LIMIT ? OFFSET ?",
+                    (*params, limit, offset),
+                ).fetchall()
+        return [self._row_to_event(row) for row in rows], total
+
+    def query_labels(
+        self,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[GroundTruthLabel], int]:
+        """Return paginated evaluation labels and the total label count.
+
+        Labels are read only from ``evaluation_labels`` and are never joined
+        to or mixed with telemetry feature queries.
+        """
+        _validate_limit_offset(limit, offset)
+        with self._connection() as connection:
+            total_row = connection.execute(
+                "SELECT COUNT(*) AS count FROM evaluation_labels"
+            ).fetchone()
+            total = int(total_row["count"])
+            if limit is None:
+                rows = connection.execute(
+                    """
+                    SELECT event_id, is_anomaly, anomaly_type
+                    FROM evaluation_labels
+                    ORDER BY event_id
+                    LIMIT -1 OFFSET ?
+                    """,
+                    (offset,),
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    """
+                    SELECT event_id, is_anomaly, anomaly_type
+                    FROM evaluation_labels
+                    ORDER BY event_id
+                    LIMIT ? OFFSET ?
+                    """,
+                    (limit, offset),
+                ).fetchall()
+        labels = [
+            GroundTruthLabel(
+                event_id=row["event_id"],
+                is_anomaly=row["is_anomaly"],
+                anomaly_type=row["anomaly_type"],
+            )
+            for row in rows
+        ]
+        return labels, total
 
     @staticmethod
     def _row_to_event(row: sqlite3.Row) -> TelemetryEvent:

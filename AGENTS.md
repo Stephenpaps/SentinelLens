@@ -50,8 +50,10 @@ Core boundaries:
 - Python standard library: `csv`, `sqlite3`, `random`, `math`, `dataclasses`,
   `datetime`, `argparse`, `pathlib`
 - `pytest>=8.0` for tests
-- Planned for later milestones only: Streamlit, scikit-learn Isolation Forest,
-  local Ollama, and a local instrumented demo web application
+- `scikit-learn>=1.8,<2.0` for Isolation Forest training (tested with 1.10.0)
+- `streamlit>=1.69,<2.0` for the local monitoring dashboard
+- Planned for later milestones only: local Ollama, a local instrumented demo web
+  application, and Playwright with Python
 
 Do not introduce new dependencies without explaining why they are needed and
 waiting for approval where required.
@@ -66,12 +68,50 @@ waiting for approval where required.
   - SQLite storage
   - duplicate-safe CSV-to-SQLite importer
   - automated tests
-- **Milestone 2:** Streamlit monitoring dashboard backed by SQLite — not started.
-- **Milestone 3:** ML-based anomaly detection using Isolation Forest — not started.
-- **Milestone 4:** Evaluation using ground-truth labels — not started.
-- **Milestone 5:** Local Ollama-based anomaly explanations — not started.
-- **Milestone 6:** Local demo application with login and telemetry collection —
-  not started.
+- **Milestone 2:** Streamlit monitoring dashboard backed by SQLite — complete
+  and verified (Tasks 2.1-2.3):
+  - read-only dashboard query layer
+  - in-memory CSV stream upload/import adapter
+  - Streamlit overview, telemetry explorer, and separate CSV upload UI
+  - automated tests
+- **Milestone 3:** ML anomaly detection — in progress:
+  - Task 3.1 — feature-engineering layer with approved numeric features,
+    validation, immutable matrix, and separate event-ID mapping: complete
+  - Task 3.2 — Isolation Forest configuration, deterministic chronological
+    train/evaluation splitting, in-memory scikit-learn training, validation,
+    and reproducibility tests: complete
+  - Task 3.3 — prediction and anomaly score generation: complete
+  - Task 3.4 — model artifact and metadata management: next, not started;
+    await approval
+  - Task 3.5 — integration with telemetry and dashboard layers: not started
+- **Milestone 4:** ML evaluation — not started:
+  - evaluate predictions against ground-truth labels
+  - precision, recall, F1-score, confusion matrix, false positives, and false
+    negatives
+  - prevent evaluation-label leakage and add evaluation reporting to dashboard
+- **Milestone 5:** Ollama AI explanations — not started:
+  - local Ollama inference grounded in actual telemetry and ML results
+  - LLM never generates or overrides anomaly predictions
+  - evidence-grounded summaries/recommendations and graceful unavailable-model
+    handling
+- **Milestone 6:** Local demo web application — not started:
+  - local login-based synthetic demo app with login, dashboard, profile, search
+  - independent from the SentinelLens dashboard UI
+  - instrument normal application request processing
+- **Milestone 7:** Automatic telemetry collection — not started:
+  - collector for the local demo app
+  - reviewed schema migration before endpoint, HTTP method, response status, and
+    test-run fields are added
+  - preserve CSV import compatibility and historical data; never collect
+    passwords, tokens, cookies, or personal data
+- **Milestone 8:** Playwright QA integration — not started:
+  - Python Playwright integration and unique test-run IDs
+  - correlate application telemetry with test execution results
+  - individual and suite-level reporting and cross-run comparison
+- **Milestone 9:** QA intelligence and reporting — not started:
+  - test-run-specific reports, performance trends, and anomaly summaries
+  - normal vs abnormal run comparison, evidence-based Ollama explanations, and
+    downloadable reports
 
 Do not skip ahead or claim planned features are implemented.
 
@@ -93,6 +133,37 @@ Do not skip ahead or claim planned features are implemented.
   error.
 - Generated data (`data/raw/`, `data/processed/`), SQLite databases, virtual
   environments, caches, and secrets are excluded from Git.
+- SQLite remains the canonical database; CSV import/export remains supported.
+- Model outputs are stored separately from telemetry events and evaluation
+  labels.
+- ML is responsible for detection; Ollama is responsible only for explanation.
+- Local inference is preferred; build incrementally, test every milestone, and
+  preserve backward compatibility wherever possible.
+- Use only synthetic data and the user's own local demo application or
+  explicitly authorized environments.
+- Milestone 7 must use a reviewed database schema migration before adding
+  endpoint, HTTP method, response status, and test-run fields.
+- Feature preparation uses only the approved observable numeric telemetry
+  measurements; `event_id` is preserved separately as a row mapping, and
+  `timestamp`, `is_anomaly`, and `anomaly_type` are not feature inputs.
+- Feature preparation validates strictly, reports all invalid records, never
+  silently skips or coerces them, and never mutates source telemetry records.
+- Do not add unnecessary scaling or transformation; any future preprocessing
+  must be fit only on training data to prevent leakage.
+- Endpoint-specific baselines require the reviewed Milestone 7 schema
+  migration; do not add endpoint fields ad hoc.
+- Training consumes validated `FeatureMatrix` objects, never loads evaluation
+  labels, and uses a deterministic chronological train/evaluation split.
+  Prediction consumes a `TrainedIsolationForest` and `FeatureMatrix` and returns
+  immutable event-aligned `PredictionResult` rows: `predicted_anomalies` are
+  scikit-learn outlier decisions (`-1` mapped to `True`) and `anomaly_scores`
+  are negated `score_samples` values so higher means more anomalous.
+- Isolation Forest training and prediction remain in-memory through Tasks
+  3.2-3.3; artifact persistence belongs to Task 3.4 and integration to Task 3.5.
+- Isolation Forest defaults (`contamination="auto"`, `max_samples="auto"`,
+  `random_state=42`) must not be tuned using evaluation labels. Any change to
+  contamination or preprocessing requires documented justification and
+  approval.
 
 ## Development principles
 
@@ -161,7 +232,10 @@ Additional rules:
   `python -m pytest -q` (with `.venv` active, or `.venv/bin/python -m pytest -q`).
 - Verify documented commands against the actual implementation.
 - Never claim tests passed without running them.
-- Current documented baseline: 34 tests passing (Milestone 1).
+- Current documented baseline: 228 tests passing (Milestone 3, Task 3.3). The
+  Task 2.3 baseline before the upload-message follow-up was 97 tests; after
+  that follow-up it was 103 tests, after Task 3.1 it was 138 tests, and after
+  Task 3.2 it was 212 tests.
 
 ## How to resume work in a new session
 

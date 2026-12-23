@@ -7,9 +7,11 @@ generates reproducible synthetic application telemetry, validates CSV files,
 stores events in SQLite, and provides a foundation for later anomaly detection
 and local AI explanations.
 
-The project is being built incrementally as a learning project. Only the
-telemetry foundation is implemented today; the Streamlit dashboard, machine
-learning detection, and Ollama integration are planned future milestones.
+The project is being built incrementally as a learning project. The synthetic
+telemetry foundation and the Streamlit monitoring dashboard are implemented
+today; ML anomaly detection, evaluation, local Ollama explanations, the demo
+application, automatic telemetry collection, Playwright QA integration, and QA
+reporting remain planned future milestones.
 
 ## Project objectives
 
@@ -36,29 +38,28 @@ src/data/generate.py
         └── writes data/raw/labels.csv     (evaluation labels only)
                     │
                     ▼
-src/data/ingestion.py
-        │  validates CSV header and rows
-        │  reports malformed rows and duplicates
-        ▼
-src/data/importer.py
-        │  orchestrates validation and import
+src/data/ingestion.py + src/data/importer.py
+        │  validates CSV files or in-memory upload streams
+        │  reports malformed rows, duplicates, and orphan labels
         ▼
 src/data/storage.py  ──►  data/sentinel_lens.db
                            ├── telemetry_events
                            └── evaluation_labels
+                                    │
+                                    ▼
+src/dashboard/queries.py ──► src/dashboard/ui.py ──► app.py (Streamlit)
 ```
 
-Planned future layers:
+Future layers:
 
 ```text
-SQLite telemetry  ──►  Streamlit dashboard
-        │
-        ├──►  Feature engineering + Isolation Forest
-        │              │
-        │              ▼
-        │      Evaluation using evaluation_labels
-        │
-        └──►  Grounded prompt builder ──► local Ollama explanations
+SQLite telemetry  ──►  Feature engineering + Isolation Forest
+                              │
+                              ▼
+                   Evaluation using evaluation_labels
+                              │
+                              ▼
+              Grounded prompt builder ──► local Ollama explanations
 
 Instrumented local demo application ──► telemetry collection ──► SQLite
 ```
@@ -73,16 +74,41 @@ must never invent anomaly scores or be treated as a verified source of truth.
 - Milestone 0: architecture review, baseline preservation, and generator tests.
 - Milestone 1: synthetic telemetry generation, CSV ingestion and validation,
   separate label ingestion, SQLite storage, duplicate-safe imports, and tests.
+- Milestone 2: read-only dashboard query layer, in-memory CSV stream upload
+  adapter, and Streamlit dashboard interface with overview metrics, a filtered
+  and paginated telemetry explorer, and separate telemetry/label uploads.
+- Milestone 3, Task 3.1: validated telemetry feature-engineering layer in
+  `src/features/engineering.py` with approved numeric features, immutable
+  feature matrix, separate event-ID mapping, and structured validation issues.
+- Milestone 3, Task 3.2: deterministic chronological train/evaluation feature
+  splitting in `src/features/splitting.py` and in-memory scikit-learn Isolation
+  Forest training with validated configuration in
+  `src/models/isolation_forest.py`.
+- Milestone 3, Task 3.3: immutable event-aligned anomaly predictions and scores
+  via `PredictionResult` and `predict_isolation_forest()` in
+  `src/models/isolation_forest.py`.
 
 ### Planned and not yet implemented
 
-- Streamlit monitoring dashboard (`app.py` is currently an empty placeholder).
-- Isolation Forest anomaly detection.
-- Automated model evaluation against ground-truth labels.
-- Ollama explanation integration.
-- Local demo web application with login and telemetry collection.
+- Milestone 3, Task 3.4 onward: model artifact/metadata persistence,
+  model-output database storage, and telemetry/dashboard integration.
+- Milestone 4: ML evaluation against ground-truth labels with precision,
+  recall, F1-score, confusion matrix, and false positive/negative reporting.
+- Milestone 5: local Ollama AI explanations grounded in telemetry and ML
+  results without letting the LLM generate or override predictions.
+- Milestone 6: local login-based demo web application with synthetic workflows
+  and request instrumentation independent from the SentinelLens dashboard.
+- Milestone 7: automatic telemetry collection for the demo application,
+  including a reviewed schema migration before adding endpoint, method, status,
+  and test-run fields.
+- Milestone 8: Playwright QA integration with test-run IDs and correlation
+  between telemetry and test results.
+- Milestone 9: QA intelligence and reporting with trends, anomaly summaries,
+  run comparisons, grounded explanations, and downloadable reports.
 
-Anomaly detection, Streamlit, and Ollama are **not working features yet**.
+Milestones 3–9 are not fully working features yet; Milestone 3 Tasks 3.1-3.3
+feature preparation, splitting, in-memory Isolation Forest training, and
+event-aligned prediction/scoring are implemented.
 
 ## Current capabilities
 
@@ -103,8 +129,33 @@ Anomaly detection, Streamlit, and Ollama are **not working features yet**.
   `INSERT OR IGNORE` make repeated imports safe.
 - **Invalid-row reporting:** malformed rows and orphan labels are skipped and
   reported with structured issue messages rather than aborting the whole file.
+- **Streamlit monitoring dashboard:** shows telemetry overview metrics,
+  evaluation-label counts in a separate section, a readable telemetry event
+  table, event-ID filtering, UTC date-range filtering, error-state filtering,
+  response-time bounds, and pagination. Uploaded telemetry and evaluation-label
+  CSV files are validated in memory and imported separately with visible
+  imported, skipped, and invalid-row counts and validation errors.
+- **Feature engineering:** selects the five approved numeric telemetry features
+  in a fixed order, validates missing/non-numeric/non-finite/domain-invalid
+  records with structured issues, preserves event-ID row mapping separately,
+  and returns an immutable feature matrix without modifying source records.
+- **Train/evaluation splitting:** deterministically splits a feature matrix
+  chronologically (default 80/20), preserving event-ID mapping and disjoint
+  partitions without reading evaluation labels.
+- **Isolation Forest training:** configures and fits scikit-learn Isolation
+  Forest in memory on validated feature matrices, rejects invalid/insufficient
+  input and configuration, supports reproducible seeds, and keeps evaluation
+  labels out of training.
+- **Anomaly prediction and scoring:** generates immutable event-aligned
+  `PredictionResult` rows from a trained model and validated feature matrix.
+  `predicted_anomalies` map scikit-learn `-1` outlier decisions to `True`, and
+  `anomaly_scores` are negated `score_samples` values so higher means more
+  anomalous. Evaluation labels are never accepted, and persistence is not
+  implemented yet.
 - **Automated tests:** pytest covers the generator, ingestion validation,
-  storage operations, and CSV-to-SQLite import.
+  storage operations, CSV-to-SQLite import, stream uploads, dashboard query
+  helpers, Streamlit UI, feature engineering, feature splitting, Isolation
+  Forest training, and anomaly prediction/scoring.
 
 ## Architecture and project folder structure
 
@@ -113,8 +164,8 @@ SentinelLens/
 ├── AGENTS.md                    # Permanent instructions for AI development sessions
 ├── README.md                    # Project overview and usage guide
 ├── PROJECT_STATUS.md            # Current verified project status
-├── app.py                       # Empty placeholder for the future Streamlit app
-├── requirements.txt             # Test dependency (pytest)
+├── app.py                       # Streamlit dashboard entry point
+├── requirements.txt             # Python dependencies (pytest, scikit-learn, Streamlit)
 ├── .gitignore                   # Excludes local environments, data, caches, secrets
 ├── data/
 │   ├── raw/                     # Generated CSV files (ignored by Git)
@@ -129,15 +180,30 @@ SentinelLens/
 │   │   ├── ingestion.py         # CSV validation and parsing
 │   │   ├── storage.py           # SQLite repository
 │   │   └── importer.py          # CSV-to-SQLite import workflow and CLI
-│   ├── features/                # Reserved for future feature engineering
-│   ├── models/                  # Reserved for future ML models
+│   ├── dashboard/
+│   │   ├── queries.py           # Streamlit-free typed query helpers
+│   │   └── ui.py                # Streamlit dashboard UI
+│   ├── features/
+│   │   ├── __init__.py          # Public feature-engineering exports
+│   │   ├── engineering.py       # Telemetry feature selection and validation
+│   │   └── splitting.py         # Chronological train/evaluation splitting
+│   ├── models/
+│   │   ├── __init__.py          # Public ML model exports
+│   │   └── isolation_forest.py  # Isolation Forest training and prediction
 │   ├── llm/                     # Reserved for future Ollama integration
 │   └── reports/                 # Reserved for future reports/analytics
 ├── tests/
 │   ├── test_generate.py
 │   ├── test_ingestion.py
 │   ├── test_storage.py
-│   └── test_importer.py
+│   ├── test_importer.py
+│   ├── test_dashboard_queries.py
+│   ├── test_stream_upload.py
+│   ├── test_dashboard_ui.py
+│   ├── test_feature_engineering.py
+│   ├── test_feature_splitting.py
+│   ├── test_isolation_forest.py
+│   └── test_anomaly_predictions.py
 ├── prompts/                     # Reserved for future prompt templates
 ├── notebooks/                   # Reserved for future experiments
 ├── screenshots/                 # Reserved for future UI screenshots
@@ -153,14 +219,16 @@ SentinelLens/
   - `csv` for CSV parsing and writing
   - `sqlite3` for local database storage
   - `random`, `math`, `dataclasses`, `datetime`, `argparse`, `pathlib`
-- `pytest` for automated tests
+- `streamlit>=1.69,<2.0` for the monitoring dashboard (tested with 1.69.0)
+- `scikit-learn>=1.8,<2.0` for Isolation Forest training (tested with 1.10.0)
+- `pytest>=8.0` for automated tests
 
 ### Planned for later milestones
 
-- Streamlit for the monitoring dashboard
-- scikit-learn for Isolation Forest anomaly detection
 - Local Ollama for anomaly explanations
 - A local demo web application for instrumented telemetry collection
+- Playwright with Python for QA integration and test-run correlation
+- Reporting tools for QA intelligence and downloadable reports
 
 These planned tools are not yet installed or implemented.
 
@@ -232,8 +300,10 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-Currently `requirements.txt` only declares `pytest>=8.0` because the runtime
-implementation uses the Python standard library.
+`requirements.txt` declares the direct dependencies:
+`pytest>=8.0` for tests, `scikit-learn>=1.8,<2.0` for Isolation Forest
+training, and `streamlit>=1.69,<2.0` for the monitoring dashboard. Each installs
+its own transitive dependencies into the virtual environment.
 
 ## How to generate or use sample data
 
@@ -314,6 +384,42 @@ Behavior:
 - Labels without a matching stored telemetry event are skipped and reported.
 - The SQLite database is local and ignored by Git.
 
+## How to launch the dashboard
+
+With the virtual environment active and dependencies installed, start the
+dashboard from the project root:
+
+```bash
+streamlit run app.py
+```
+
+If you prefer not to activate the environment:
+
+```bash
+.venv/bin/streamlit run app.py
+```
+
+Streamlit prints a local URL (normally `http://localhost:8501`) and opens the
+dashboard in your browser. Stop the server with `Ctrl+C`.
+
+The dashboard uses `data/sentinel_lens.db` by default. If the database is empty
+or has not been created yet, the overview shows zero counts and the telemetry
+explorer reports that no events match.
+
+Dashboard features:
+
+- **Overview:** total telemetry events, average response time, total error
+  count, events with errors, evaluation label count, and evaluation anomaly
+  count. Evaluation-label metrics are displayed in a separate section.
+- **Telemetry explorer:** readable telemetry-only table with event-ID filtering,
+  UTC date-range filtering, error-state filtering, minimum and maximum
+  response-time filters, rows-per-page selection, and pagination.
+- **CSV upload:** separate telemetry and evaluation-label CSV uploaders using
+  the in-memory stream importer. Uploaded files are validated without
+  temporary files, imported/skipped/invalid-row counts are shown, validation
+  errors appear in the page without crashing it, and the dashboard refreshes
+  after a successful import. Re-uploading the same file is duplicate-safe.
+
 ## How to run the test suite
 
 With the virtual environment active:
@@ -325,12 +431,14 @@ python -m pytest -q
 Expected result for the current milestone:
 
 ```text
-34 passed
+228 passed
 ```
 
 The tests cover synthetic generation, CSV validation, malformed-row handling,
-duplicate handling, SQLite storage, foreign-key constraints, and idempotent
-imports.
+duplicate handling, SQLite storage, foreign-key constraints, idempotent
+imports, stream-based uploads, dashboard query helpers, Streamlit dashboard
+UI, feature engineering, chronological feature splitting, Isolation Forest
+training, and anomaly predictions/scores.
 
 ## How to inspect the SQLite database
 
@@ -379,10 +487,12 @@ source .venv/bin/activate
 python -m src.data.generate
 python -m src.data.importer
 python -m pytest -q
+streamlit run app.py
 ```
 
 If you have not generated the data yet, run the generator before the importer.
 If the database already exists, the importer safely skips duplicate records.
+The last command launches the local dashboard.
 
 ## Data privacy and local-only design principles
 
@@ -400,11 +510,25 @@ If the database already exists, the importer safely skips duplicate records.
 
 ## Current limitations
 
-- No dashboard exists yet.
-- No anomaly detection model exists yet.
-- No automated evaluation reporting exists yet.
-- No Ollama integration exists yet.
-- No demo web application or live telemetry collection exists yet.
+- The dashboard provides overview metrics, a filtered telemetry explorer, and
+  separate CSV uploads; it has no authentication and is intended for local use
+  only.
+- The dashboard does not yet chart time series or display a browsable
+  evaluation-label table; evaluation labels appear only as separate overview
+  counts and upload results/issues.
+- Task 3.1 feature preparation, Task 3.2 in-memory Isolation Forest training,
+  and Task 3.3 event-aligned predictions/scores exist, but there is no model
+  artifact/metadata persistence, model-output database storage, dashboard
+  integration, or model evaluation yet (Milestone 3 Tasks 3.4-3.5 and
+  Milestone 4). No model accuracy claims have been made.
+- No automated evaluation reporting exists yet (Milestone 4).
+- No Ollama integration exists yet (Milestone 5).
+- No demo web application exists yet (Milestone 6).
+- No automatic telemetry collection or reviewed schema migration exists yet
+  (Milestone 7).
+- No Playwright QA integration or test-run correlation exists yet
+  (Milestone 8).
+- No QA intelligence reports or downloadable reports exist yet (Milestone 9).
 - Synthetic anomalies are injected simulation scenarios, not verified real
   application defects.
 - CSV ingestion expects the exact documented headers and skips invalid rows
@@ -417,14 +541,54 @@ If the database already exists, the importer safely skips duplicate records.
 
 ## Future roadmap
 
-- **Milestone 2:** Streamlit monitoring dashboard backed by SQLite.
-- **Milestone 3:** ML-based anomaly detection using Isolation Forest.
-- **Milestone 4:** Evaluation using ground-truth labels, including precision,
-  recall, F1, false positives, and false negatives.
-- **Milestone 5:** Local Ollama-based anomaly explanations grounded in event
-  data.
-- **Milestone 6:** Local demo application with login and application telemetry
-  collection.
+- **Milestone 2:** Streamlit monitoring dashboard backed by SQLite — complete
+  and verified (Tasks 2.1–2.3).
+- **Milestone 3 — ML Anomaly Detection:** Tasks 3.1-3.3 validated feature
+  preparation, Isolation Forest training, and event-aligned prediction/scoring
+  are complete; Task 3.4 model artifact/metadata management is next (not yet
+  implemented), followed by telemetry and dashboard integration and tests for
+  persistence/invalid inputs/reproducibility. Model outputs will remain separate
+  from telemetry and evaluation labels.
+- **Milestone 4 — ML Evaluation:** evaluate predictions against ground-truth
+  labels; calculate precision, recall, F1-score, and confusion matrix; report
+  false positives and false negatives; prevent evaluation-label leakage; add
+  model evaluation reporting to the dashboard.
+- **Milestone 5 — Ollama AI Explanations:** integrate local Ollama inference;
+  explain anomalies using actual telemetry and ML results; never let the LLM
+  generate or override anomaly predictions; provide evidence-grounded summaries
+  and recommendations; handle Ollama or model unavailability gracefully.
+- **Milestone 6 — Local Demo Web Application:** build a local login-based demo
+  application with realistic login, dashboard, profile, and search workflows
+  using synthetic accounts/data; instrument normal request processing; keep the
+  demo application independent from the SentinelLens dashboard UI.
+- **Milestone 7 — Automatic Telemetry Collection:** add a collector for the
+  local demo application covering timestamps, endpoint, HTTP method, response
+  status, response duration, error information, and request volume where
+  available; evaluate resource metrics where practical; use a reviewed schema
+  migration before adding endpoint, method, status, and test-run fields;
+  preserve CSV import compatibility and historical data; never collect
+  passwords, tokens, cookies, or personal data.
+- **Milestone 8 — Playwright QA Integration:** integrate Playwright with Python;
+  associate telemetry with unique test-run IDs; correlate application telemetry
+  with test execution results; support individual and suite-level reporting;
+  compare telemetry across test runs; identify unusual performance and
+  operational patterns.
+- **Milestone 9 — QA Intelligence and Reporting:** add test-run-specific
+  reports; show performance trends and anomaly summaries; compare normal and
+  abnormal runs; include evidence-based Ollama explanations; provide
+  downloadable reports.
+
+Roadmap architecture principles:
+
+- SQLite remains the canonical database, and CSV import/export remains
+  supported.
+- Ground-truth labels must never enter model feature inputs.
+- ML is responsible for detection; Ollama is responsible for explanation.
+- Local inference is preferred.
+- Build incrementally and test every milestone; preserve backward compatibility
+  wherever possible.
+- Use only synthetic data and the user's own local demo application or
+  explicitly authorized environments.
 
 ## Contribution and development notes
 

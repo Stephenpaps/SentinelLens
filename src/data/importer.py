@@ -13,14 +13,17 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
+from typing import Sequence, TypeVar
 
 from src.data.generate import GroundTruthLabel, TelemetryEvent
 from src.data.ingestion import (
+    CsvStream,
     IngestionResult,
     RowIssue,
     read_labels_csv,
+    read_labels_csv_stream,
     read_telemetry_csv,
+    read_telemetry_csv_stream,
 )
 from src.data.storage import (
     DEFAULT_DATABASE_PATH,
@@ -35,6 +38,8 @@ DEFAULT_LABELS_PATH = (
     Path(__file__).resolve().parents[2] / "data" / "raw" / "labels.csv"
 )
 
+ItemT = TypeVar("ItemT")
+
 
 @dataclass(frozen=True, slots=True)
 class ImportSummary:
@@ -47,21 +52,17 @@ class ImportSummary:
     label_issues: tuple[RowIssue, ...]
 
 
-def import_csv_dataset(
-    telemetry_path: str | Path,
-    labels_path: str | Path,
-    db_path: str | Path = DEFAULT_DATABASE_PATH,
+def _empty_ingestion_result() -> IngestionResult[ItemT]:
+    """Return an empty ingestion result for an omitted stream."""
+    return IngestionResult(records=[], issues=[], total_rows=0)
+
+
+def _import_parsed_results(
+    telemetry_result: IngestionResult[TelemetryEvent],
+    label_result: IngestionResult[GroundTruthLabel],
+    db_path: str | Path,
 ) -> ImportSummary:
-    """Validate CSV files and import telemetry and labels into SQLite.
-
-    Telemetry is inserted before labels so foreign-key checks can pass. Labels
-    whose event ID is not present in SQLite are skipped and reported as
-    label issues. Rows with malformed values or duplicate IDs are skipped by
-    the ingestion layer and included in the returned summary.
-    """
-    telemetry_result = read_telemetry_csv(telemetry_path)
-    label_result = read_labels_csv(labels_path)
-
+    """Store already-validated telemetry and labels in SQLite."""
     database = TelemetryDatabase(db_path)
     events_inserted = database.insert_events(telemetry_result.records)
 
@@ -90,6 +91,102 @@ def import_csv_dataset(
         events_inserted=events_inserted,
         labels_inserted=labels_inserted,
         label_issues=tuple(extra_label_issues),
+    )
+
+
+def import_csv_dataset(
+    telemetry_path: str | Path,
+    labels_path: str | Path,
+    db_path: str | Path = DEFAULT_DATABASE_PATH,
+) -> ImportSummary:
+    """Validate CSV files and import telemetry and labels into SQLite.
+
+    Telemetry is inserted before labels so foreign-key checks can pass. Labels
+    whose event ID is not present in SQLite are skipped and reported as
+    label issues. Rows with malformed values or duplicate IDs are skipped by
+    the ingestion layer and included in the returned summary.
+    """
+    telemetry_result = read_telemetry_csv(telemetry_path)
+    label_result = read_labels_csv(labels_path)
+    return _import_parsed_results(telemetry_result, label_result, db_path)
+
+
+def import_csv_streams(
+    telemetry_stream: CsvStream | None = None,
+    labels_stream: CsvStream | None = None,
+    db_path: str | Path = DEFAULT_DATABASE_PATH,
+    *,
+    telemetry_source_name: str = "<uploaded telemetry CSV>",
+    labels_source_name: str = "<uploaded labels CSV>",
+) -> ImportSummary:
+    """Validate uploaded CSV streams and import them into SQLite.
+
+    Either stream may be supplied independently. Both streams are validated
+    before any database writes occur, so an invalid upload does not partially
+    import the other file. Evaluation-label CSV rows are always stored only in
+    the separate ``evaluation_labels`` table and never as telemetry events.
+
+    Seekable streams are rewound before reading, which makes repeated uploads
+    of the same in-memory object safe. Duplicate events and labels are skipped
+    via the existing ingestion and SQLite rules, and labels without a matching
+    stored telemetry event are reported as label issues.
+    """
+    if telemetry_stream is None and labels_stream is None:
+        raise ValueError("at least one CSV stream must be provided")
+
+    if telemetry_stream is None:
+        telemetry_result: IngestionResult[TelemetryEvent] = (
+            _empty_ingestion_result()
+        )
+    else:
+        telemetry_result = read_telemetry_csv_stream(
+            telemetry_stream, source_name=telemetry_source_name
+        )
+
+    if labels_stream is None:
+        label_result: IngestionResult[GroundTruthLabel] = (
+            _empty_ingestion_result()
+        )
+    else:
+        label_result = read_labels_csv_stream(
+            labels_stream, source_name=labels_source_name
+        )
+
+    return _import_parsed_results(telemetry_result, label_result, db_path)
+
+
+def import_telemetry_stream(
+    stream: CsvStream,
+    db_path: str | Path = DEFAULT_DATABASE_PATH,
+    *,
+    source_name: str = "<uploaded telemetry CSV>",
+) -> ImportSummary:
+    """Validate and import telemetry from one stream only.
+
+    No evaluation labels are read or modified by this helper.
+    """
+    return import_csv_streams(
+        telemetry_stream=stream,
+        db_path=db_path,
+        telemetry_source_name=source_name,
+    )
+
+
+def import_labels_stream(
+    stream: CsvStream,
+    db_path: str | Path = DEFAULT_DATABASE_PATH,
+    *,
+    source_name: str = "<uploaded labels CSV>",
+) -> ImportSummary:
+    """Validate and import evaluation labels from one stream only.
+
+    Labels are matched against already stored telemetry events and are never
+    inserted into the telemetry table.
+    """
+    return import_csv_streams(
+        labels_stream=stream,
+        db_path=db_path,
+        labels_source_name=source_name,
     )
 
 
