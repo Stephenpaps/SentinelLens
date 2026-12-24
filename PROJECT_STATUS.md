@@ -1,6 +1,6 @@
 # SentinelLens Project Status
 
-Last updated: 2026-12-23
+Last updated: 2026-12-24
 
 ## Project overview
 
@@ -10,10 +10,26 @@ data generation, CSV validation and ingestion, separate evaluation-label
 handling, SQLite storage, and a local Streamlit monitoring dashboard with
 in-memory CSV uploads. Milestone 3 Task 3.1 adds a validated numeric
 feature-engineering layer, Task 3.2 adds deterministic train/evaluation
-splitting and in-memory Isolation Forest training, and Task 3.3 adds immutable
-event-aligned anomaly predictions and scores. Model artifact persistence,
-dashboard integration, evaluation, and the remaining Milestone 3-9 work are
-planned but not implemented yet.
+splitting and in-memory Isolation Forest training, Task 3.3 adds immutable
+event-aligned anomaly predictions and scores, Task 3.4 adds versioned local
+model artifact and metadata persistence, and Task 3.5 adds database-backed
+model-output storage, a telemetry-to-prediction pipeline, and separate dashboard
+model-output display. Milestone 4 adds label-safe evaluation metrics and
+dashboard reporting (precision, recall, F1-score, confusion matrix, false
+positives, and false negatives). Milestone 5 adds local-only Ollama
+explanations grounded in stored telemetry and model outputs, displayed as
+unverified generated text separate from observed evidence. Milestone 6 adds
+an independent local synthetic demo web application with login, dashboard,
+profile, and search workflows and privacy-safe in-memory request
+instrumentation. Milestone 7 adds additive versioned SQLite migrations and an
+automatic privacy-safe demo telemetry collector. Milestone 8 adds Python
+Playwright QA integration with unique test-run IDs, correlated request
+telemetry, stored per-test results, run comparison, and operational pattern
+detection. Milestone 9 adds deterministic test-run reports, performance
+trends, downloadable Markdown/JSON outputs, dashboard report controls, and
+evidence-grounded local Ollama explanations. All milestones 0-9 are complete,
+verified, and published to `origin/main` on 2026-12-24 following explicit user
+approval after all tests passed and the dashboard opened without errors.
 
 ## Current milestone
 
@@ -22,12 +38,77 @@ planned but not implemented yet.
   - Task 2.1 — read-only dashboard query layer and tests: complete.
   - Task 2.2 — stream-based CSV upload validation/import adapter: complete.
   - Task 2.3 — Streamlit dependency and dashboard UI shell: complete.
-- **Milestone 3 — ML anomaly detection:** in progress.
+- **Milestone 3 — ML anomaly detection:** complete.
   - Task 3.1 — ML architecture and feature engineering: complete.
   - Task 3.2 — Isolation Forest implementation and training: complete.
   - Task 3.3 — prediction and anomaly score generation: complete.
-  - Task 3.4 — model artifact and metadata management: next task, awaiting
-    user approval; not started.
+  - Task 3.4 — model artifact and metadata management: complete.
+  - Task 3.5 — integration with telemetry and dashboard layers: complete.
+- **Milestone 4 — ML evaluation:** complete.
+  - Separate `src/evaluation` metrics package with label-safe prediction/label
+    alignment and immutable `EvaluationReport` results.
+  - Precision, recall, F1-score, confusion-matrix counts, and false
+    positive/negative details, and the dashboard evaluation report for the
+    selected stored run; no labels are used during training or prediction.
+- **Milestone 5 — Ollama AI explanations:** complete.
+  - Separate `src/llm` package for local-only Ollama inference grounded in
+    stored telemetry and model outputs.
+  - Evidence and prompt builders never read evaluation labels and forbid the
+    model from generating or overriding anomaly predictions or scores.
+  - Dashboard displays unverified summaries, hypotheses, and recommendations
+    separately from observed evidence, with graceful unavailable, timeout, and
+    malformed-response handling.
+  - Explanations are not persisted to SQLite; predictions, labels, and model
+    runs remain unchanged.
+- **Milestone 6 — Local demo web application:** complete.
+  - Independent loopback-only standard-library HTTP application in
+    `src/demo_app/` (no new dependency, no Streamlit/SQLite imports).
+  - Synthetic accounts with salted PBKDF2 password hashes, server-rendered
+    escaped HTML, login/logout, dashboard, profile editing, and catalog search.
+  - Server-side in-memory sessions (opaque token, one-hour TTL, 256-session
+    cap), CSRF protection for state-changing requests, validation, security
+    headers, and connection closing after responses.
+  - Privacy-safe in-memory request instrumentation storing only a fixed route
+    label, allowed HTTP method, status code, duration, and UTC timestamp in a
+    bounded deque (500); never paths, queries, form data, credentials, tokens,
+    cookies, usernames, profile text, or search terms.
+  - No changes to SentinelLens storage, dashboard, ML, evaluation, or Ollama
+    layers; demo state resets on restart.
+- **Milestone 7 — Automatic telemetry collection:** complete.
+  - Additive versioned migrations in `src/data/migrations.py`
+    (`BASELINE_SCHEMA_SQL`, versions 1-3, `schema_migrations` tracking):
+    nullable `endpoint`, `http_method`, `response_status`, and `test_run_id`
+    columns on `telemetry_events` plus `test_runs`/`test_results` tables.
+  - `src/collection/` collector subscribes to `RequestInstrumentation`, maps
+    each observation to one privacy-safe telemetry row, buffers/flushes in
+    batches, supports active test-run association, and samples local process
+    CPU/memory with safe 0-100 fallbacks.
+  - `python -m src.collection` serves the demo app with automatic collection;
+    passwords, tokens, cookies, usernames, paths, queries, profile text, and
+    search terms are never stored. Historical CSV imports remain compatible.
+- **Milestone 8 — Playwright QA integration:** complete.
+  - `src/qa/playwright_runner.py` runs a loopback-only demo server plus
+    collector, generates unique `qa-...` run IDs, executes browser tests with
+    Python Playwright (system Chrome/Chromium or Playwright browser), isolates
+    browser contexts per case, and stores individual/suite results.
+  - Every collected request during a run is associated with that run ID;
+    infrastructure and browser failures are recorded safely without leaving
+    running rows unresolved.
+  - `src/qa/analysis.py` summarizes telemetry by run/endpoint/status, compares
+    candidate runs against a prior passed or explicit baseline, detects
+    deterministic operational/performance patterns, and builds chronological
+    trends.
+- **Milestone 9 — QA intelligence and reporting:** complete.
+  - `src/reports/models.py` builds deterministic per-run reports and
+    `src/reports/rendering.py` renders downloadable Markdown/JSON reports and
+    performance trends.
+  - `src/reports/explanations.py` adds evidence-grounded local Ollama report
+    explanations using deterministic report evidence only (labels and raw test
+    errors excluded), strict JSON validation, unverified labelling, and
+    read-only behavior.
+  - Dashboard adds a QA test-runs/report section with test-case results,
+    findings, trend preview, Markdown/JSON download buttons, and an optional
+    local Ollama explanation button.
 
 ## Completed milestones
 
@@ -59,7 +140,8 @@ planned but not implemented yet.
   not present in canonical telemetry.
 - `requirements.txt` now declares `streamlit>=1.69,<2.0` alongside
   `pytest>=8.0`; Streamlit 1.69.0 is installed in the local virtual
-  environment.
+  environment. Milestone 8 later adds `playwright>=1.66,<2.0` for browser QA
+  integration.
 - **Task 2.1 complete:** read-only dashboard query layer with no Streamlit code:
   - `TelemetryDatabase.fetch_overview()` returns telemetry aggregates plus
     explicitly named evaluation-label counts from separate queries.
@@ -114,7 +196,7 @@ planned but not implemented yet.
     filtering, date ranges, pagination, separate uploads, repeated uploads,
     invalid uploads with no partial import, orphan labels, and app startup.
 
-### Milestone 3 — ML anomaly detection (Tasks 3.1-3.3 complete)
+### Milestone 3 — ML anomaly detection (Tasks 3.1-3.5 complete)
 
 - **Task 3.1 complete:** ML architecture and telemetry feature engineering:
   - Added `src/features/engineering.py` using only the Python standard library;
@@ -145,9 +227,9 @@ planned but not implemented yet.
     mapping), `timestamp` (temporal identifier/ordering, not a modeled numeric
     measurement in this task), `is_anomaly` and `anomaly_type` (ground-truth
     evaluation labels; never model inputs).
-  - Endpoint-specific baselines are not possible with the current schema;
-    endpoint, HTTP method, status-code, and test-run fields remain deferred to
-    a later reviewed schema migration (Milestone 7).
+  - Endpoint-specific baselines were not possible in Milestone 2; Milestone 7
+    later applied the reviewed additive schema migration adding nullable
+    endpoint, HTTP method, response status, and test-run metadata.
 - **Task 3.2 complete:** Isolation Forest implementation and training:
   - Added `scikit-learn>=1.8,<2.0` to `requirements.txt` and installed
     scikit-learn 1.10.0 into `.venv` (transitively installing scipy 1.18.1,
@@ -195,63 +277,259 @@ planned but not implemented yet.
   - Verified on the local database smoke test: 1,000 held-out rows produced
     1,000 aligned predictions, 83 model-predicted anomalies, score range
     (0.353420, 0.685657), and no labels accessed (no quality claim).
+- **Task 3.4 complete:** Model artifact and metadata management:
+  - Added `src/models/artifacts.py` and exported its public API from
+    `src/models/__init__.py`.
+  - `save_isolation_forest_artifact(model, artifact_dir)` writes a fitted
+    scikit-learn estimator to `model.joblib` (joblib, already installed with
+    scikit-learn; no new dependency) and versioned `metadata.json` containing
+    schema version `1`, model type, scikit-learn/Python versions, fixed feature
+    names, validated config, training row count, model filename, and a SHA-256
+    checksum of the model file. Temporary files are replaced into place and
+    cleaned up on failure.
+  - `load_model_artifact_metadata()` parses and strictly validates metadata;
+    `load_isolation_forest_artifact()` verifies metadata, schema version,
+    checksum, estimator type, fitted state, configuration/estimator params, and
+    feature count before reconstructing `TrainedIsolationForest`. Corrupt,
+    missing, mismatched, unsupported, or non-Isolation-Forest artifacts raise
+    `ModelArtifactError`.
+  - `ModelArtifactMetadata` is immutable and validates its fields. No labels,
+    predictions, database rows, model-output tables, or dashboard changes were
+    added. The artifact format uses joblib/pickle, so only trusted local
+    artifacts should be loaded.
+  - Verified roundtrip on the local database without reading labels: trained
+    model saved to a temporary artifact directory and reloaded with identical
+    config, metadata, checksum verification, and predictions for the 1,000
+    held-out rows.
+  - Focused tests: **43 passed** (`tests/test_model_artifacts.py`); full suite:
+    **271 passed**.
+- **Milestone 4 complete:** Label-safe ML evaluation and dashboard reporting:
+  - Added `src/evaluation/__init__.py` and `src/evaluation/metrics.py`, kept
+    separate from feature preparation, training, and prediction. Training and
+    prediction code never import evaluation labels or metrics.
+  - Added immutable `EvaluationMismatch` and `EvaluationReport` dataclasses with
+    counts, precision, recall, F1-score, and false-positive/false-negative
+    details. Undefined precision/recall/F1 values are `None` and displayed as
+    `N/A` rather than fabricated numbers.
+  - `evaluate_model_predictions(predictions, labels, *, run_id=None)` aligns
+    predictions and ground-truth labels by event ID, rejects duplicate IDs and
+    invalid records, excludes predictions without labels, and reports labels
+    for unpredicted events as ignored.
+  - `evaluate_stored_model_run(database, run_id)` loads stored predictions and
+    separate labels read-only, validates the run exists, and returns an
+    `EvaluationReport`; it does not mutate telemetry, labels, runs, or
+    predictions.
+  - Added `query_model_evaluation(database, run_id)` to the Streamlit-free
+    dashboard query layer and exported `query_model_evaluation()`.
+  - Extended the "Model outputs" dashboard section with an evaluation report
+    for the selected run: precision, recall, F1-score, evaluated prediction
+    count, two-row confusion matrix, missing/ignored count caption, and bounded
+    false-positive and false-negative tables (first 50 cases each plus counts).
+    A run with no matching labels shows an explicit informational state.
+  - Added dashboard helpers `format_evaluation_metric()`,
+    `confusion_matrix_rows()`, `evaluation_mismatch_row()`, and
+    `render_model_evaluation()`.
+  - Added `tests/test_evaluation.py` (15 tests) plus one query-helper test in
+    `tests/test_dashboard_queries.py` and three dashboard UI tests in
+    `tests/test_dashboard_ui.py`; total evaluation additions: 19 tests.
+  - Focused Milestone 4 run: **66 passed** across `tests/test_evaluation.py`,
+    `tests/test_dashboard_queries.py`, and `tests/test_dashboard_ui.py`; full
+    suite: **325 passed**.
+  - Copied-database smoke test under `/tmp/opencode` using a default Isolation
+    Forest run on the 5,000-event local dataset copy: 1,000 predictions
+    evaluated, 0 missing labels, 4,000 labels for unpredicted training events
+    ignored, TP=49, TN=916, FP=34, FN=1, precision `0.5903614457831325`,
+    recall `0.98`, F1 `0.7368421052631579`; stored labels remained unchanged.
+    The original local database remains at 5,000 events, 5,000 labels, and 0
+    model runs.
+- **Task 3.5 complete:** Integration with telemetry and dashboard layers:
+  - Added additive SQLite tables `model_runs` and `model_predictions` in
+    `src/data/storage.py`; telemetry and evaluation-label schemas are unchanged,
+    and no endpoint/method/status columns were added.
+  - Added `ModelRunMetadata`, `StoredModelRun`, and `ModelPrediction` validated
+    immutable dataclasses. `TelemetryDatabase.insert_model_run()` writes one
+    run and its predictions in a single transaction, rejects missing telemetry
+    events through the foreign key, is idempotent for identical `run_id`
+    replays, and rejects conflicting metadata/predictions.
+  - Added model-output query methods (`fetch_model_runs()`, `get_model_run()`,
+    `count_model_runs()`, `fetch_model_predictions()`,
+    `query_model_predictions()`) and extended `fetch_overview()` with separate
+    model-run, stored-prediction, and predicted-anomaly counts.
+  - Added `src/models/pipeline.py` with `ModelRunResult` and
+    `run_isolation_forest_pipeline()`, integrating defensive database reads,
+    feature preparation, chronological splitting, training, prediction, and
+    model-output storage without reading evaluation labels. Defaults remain an
+    80/20 split and `contamination="auto"`, `max_samples="auto"`,
+    `random_state=42`.
+  - Added Streamlit-free dashboard helpers `query_model_runs()` and
+    `query_model_predictions()`, plus separate dashboard overview model-output
+    metrics and a "Model outputs" section that can run the default pipeline,
+    list stored runs, and preview stored event-aligned predictions without
+    joining telemetry or evaluation labels.
+  - Added integration tests in `tests/test_model_pipeline.py`, model-output
+    storage tests in `tests/test_storage.py`, query tests in
+    `tests/test_dashboard_queries.py`, and dashboard model-output tests in
+    `tests/test_dashboard_ui.py`.
+  - Focused Task 3.5 run: **95 passed** across the four affected test files;
+    full suite: **306 passed**.
+  - Local copied-database smoke test without reading labels: 5,000 events,
+    4,000 training rows, 1,000 stored predictions, 83 predicted anomalies,
+    idempotent replay `True`, labels unchanged `True`, stored predictions
+    matched returned predictions. Local project database remains at 5,000
+    telemetry events and 5,000 evaluation labels with empty model-output tables.
+- **Milestone 5 complete:** Local Ollama AI explanations and dashboard display:
+  - Added a separate `src/llm/` package so explanations remain independent from
+    training, prediction, and evaluation:
+    - `src/llm/models.py`: immutable `AnomalyEvidence`, `TelemetrySummary`,
+      `ExplanationEvidence`, and `GroundedExplanation` with validation.
+    - `src/llm/prompts.py`: strict system prompt, JSON response schema, and
+      deterministic evidence-grounded prompt builder containing exact telemetry
+      and ML results and no evaluation labels.
+    - `src/llm/client.py`: standard-library local-only `OllamaClient` targeting
+      `/api/generate` on `localhost`, `127.0.0.1`, or `::1` only, with
+      `think=False`, `temperature=0`, non-streaming requests, structured JSON
+      schema, default model `qwen3:8b`, default timeout 600 seconds, and mapped
+      `OllamaUnavailableError`, `OllamaTimeoutError`, and
+      `OllamaResponseError` failures.
+    - `src/llm/explanations.py`: `build_explanation_evidence()` selects the top
+      predicted anomalies by descending stored anomaly score (default 5, max
+      20) and telemetry averages across stored events without reading labels;
+      `parse_explanation_response()` validates exact response keys;
+      `explain_stored_run()` requires predicted anomalies, calls Ollama, and
+      never writes to SQLite or mutates predictions/runs/labels.
+    - `src/llm/__init__.py`: public exports.
+  - Extended `src/dashboard/ui.py` with `explanation_evidence_row()` and
+    `render_model_explanation()` inside the selected-run "Model outputs"
+    section: displays observed evidence separately from unverified generated
+    summary/hypotheses/recommendations, uses a spinner during local inference,
+    disables generation for zero-anomaly runs or blank model names, and shows
+    timeout/unavailable/response/error states gracefully.
+  - Added 53 focused tests in `tests/test_llm_explanations.py` covering evidence
+    selection/order/summary, label independence, prompt grounding and no
+    override, local URL/options/request payload validation, transport/HTTP/
+    response errors, JSON parsing, service behavior, no-anomaly handling, and
+    database preservation. Added 7 explanation dashboard tests in
+    `tests/test_dashboard_ui.py` (33 total in that file). Total Milestone 5
+    additions: 60 tests.
+  - Focused Milestone 5 run: **86 passed** across
+    `tests/test_llm_explanations.py` and `tests/test_dashboard_ui.py`; full
+    suite: **385 passed**.
+  - Live local Ollama smoke test on a copied database under `/tmp/opencode`:
+    default Isolation Forest pipeline stored 1,000 predictions and 83 predicted
+    anomalies; evidence selected 3 anomalies ordered `EVT-004721`,
+    `EVT-004240`, `EVT-004364`; `qwen3:8b` returned valid structured JSON in
+    273.27 seconds on CPU; stored predictions and labels remained unchanged and
+    explanations were not persisted. An earlier 120-second attempt timed out on
+    CPU, so the default timeout was raised to 600 seconds for the dashboard's
+    default 5-anomaly call. The original local database remains at 5,000
+    events, 5,000 labels, and 0 model runs.
+- **Milestone 6 complete:** Independent local synthetic demo web application:
+  - Added untracked `src/demo_app/` package (`__init__.py`, `__main__.py`,
+    `data.py`, `state.py`, `views.py`, `instrumentation.py`, `server.py`):
+    - `data.py`: three fictional accounts with synthetic credentials stored
+      only as salted PBKDF2 hashes and twelve fictional knowledge-base items;
+      thread-safe repository with constant-time password comparison and
+      validated profile updates; bounded case-insensitive catalog search
+      (max 20 results).
+    - `state.py`: in-memory `DemoApplication` with opaque session tokens,
+      one-hour session TTL, 256-session cap with oldest eviction, CSRF tokens
+      required for profile updates and logout, and no SQLite access.
+    - `views.py`: server-rendered HTML pages for login, dashboard, profile,
+      search, not-found, and error states; all dynamic values and messages are
+      HTML-escaped.
+    - `instrumentation.py`: immutable validated `RequestObservation` and
+      bounded thread-safe `RequestInstrumentation` storing only allowed route
+      label, allowed method, status code, duration, and UTC timestamp; observer
+      failures are isolated; sensitive data is never accepted.
+    - `server.py`: `DemoHTTPServer`/`DemoRequestHandler` bound only to
+      `127.0.0.1` or `localhost`; routes for `/`, `/login`, `/logout`,
+      `/dashboard`, `/profile`, `/search`; bounded form/query parsing; 303
+      redirects, 400 bad-request handling, 404, 405 with `Allow`, safe 500
+      page; security headers; `Connection: close` to avoid unread-body
+      desynchronization; startup message flushed to stdout.
+    - `__main__.py`: `python -m src.demo_app` CLI with `--host`
+      (`127.0.0.1`/`localhost`) and `--port` (default 8765).
+  - Verification hardening applied to the existing untracked demo-app code:
+    - `instrumentation.record()` rejects boolean duration values before
+      coercion instead of accepting `True`/`False`.
+    - `DemoSession.csrf_token` is excluded from `repr()` like the session token.
+    - HTTP responses close connections to prevent unread form bodies from
+      being parsed as pipelined requests; startup listener message flushes.
+  - Added `tests/test_demo_app.py` with 95 focused tests covering synthetic
+    accounts/password hashing, repository validation, profile validation,
+    catalog search/limits, sessions/TTL/limits/CSRF/authentication, request
+    observation validation and bounded instrumentation, subscriber isolation,
+    HTML escaping for every view, live local HTTP workflows (login, logout,
+    dashboard, profile, search, 404/405/400/500, malformed/oversized forms,
+    security headers), privacy-safe observations with no secret leakage, CLI
+    argument handling, and source-level independence from SentinelLens layers.
+  - Focused Milestone 6 run: **95 passed** (`tests/test_demo_app.py`); full
+    suite: **480 passed**.
+  - Live subprocess smoke test via `python -m src.demo_app --host 127.0.0.1
+    --port 8766`: startup line printed, `GET /` 200, login redirect 303,
+    dashboard 200 with welcome content, `GET /search?q=privacy` 200 with 2
+    results, profile save 200, logout 303 to `/login`, empty stderr. Local
+    database verified unchanged at 5,000 telemetry events, 5,000 labels, and
+    0 model runs/predictions.
 
-## Future roadmap (Milestones 3-9)
+## Roadmap status (Milestones 4-9)
 
-Milestones 4-9 remain planned only and are **not implemented**. Milestone 3 is
-in progress: feature preparation, in-memory training, and prediction/scoring
-are complete, while artifacts and integration (Tasks 3.4-3.5) are not started.
+Milestones 0-9 are complete, verified, and committed/pushed to `origin/main` on
+2026-12-24 following explicit user approval.
 
-- **Milestone 3 — ML Anomaly Detection:**
-  - Task 3.1 feature-engineering layer: complete
-  - Task 3.2 Isolation Forest implementation and training: complete
-  - Task 3.3 prediction and anomaly score generation: complete
-  - Task 3.4 model artifact and metadata management: next, not started
-  - Task 3.5 integration with existing telemetry and dashboard layers: not
-    started
-  - store model outputs separately from telemetry and evaluation labels
-  - add tests for artifact persistence, invalid inputs, and reproducibility as
-    the remaining tasks are implemented
-- **Milestone 4 — ML Evaluation:**
-  - evaluate predictions against ground-truth labels
-  - calculate precision, recall, F1-score, and confusion matrix
-  - report false positives and false negatives
-  - prevent evaluation-label leakage
-  - add model evaluation reporting to the dashboard
-- **Milestone 5 — Ollama AI Explanations:**
-  - integrate local Ollama inference
-  - explain anomalies using actual telemetry and ML results
-  - never allow the LLM to generate or override anomaly predictions
-  - provide evidence-grounded summaries and recommendations
-  - handle Ollama unavailable/model unavailable scenarios gracefully
-- **Milestone 6 — Local Demo Web Application:**
-  - build a local login-based demo application
-  - include realistic workflows such as login, dashboard, profile, and search
-  - use synthetic accounts and data
-  - instrument normal application request processing
-  - keep the application independent from SentinelLens's dashboard UI
-- **Milestone 7 — Automatic Telemetry Collection:**
-  - introduce a telemetry collector for the local demo application
-  - capture timestamps, endpoint, HTTP method, response status, response
-    duration, error information, and request volume where available
-  - evaluate resource metrics where practical
-  - introduce a reviewed database schema migration before adding endpoint,
-    method, status, and test-run fields
-  - preserve compatibility with existing CSV imports and historical data
-  - avoid collecting passwords, tokens, cookies, or personal data
-- **Milestone 8 — Playwright QA Integration:**
-  - integrate with Playwright using Python
-  - associate telemetry with unique test-run IDs
-  - correlate application telemetry with test execution results
-  - support individual and suite-level reporting
-  - compare telemetry across test runs
-  - identify unusual performance and operational patterns
-- **Milestone 9 — QA Intelligence and Reporting:**
-  - add test-run-specific reports
-  - show performance trends and anomaly summaries
-  - compare normal and abnormal runs
-  - include evidence-based Ollama explanations
-  - provide downloadable reports
+- **Milestone 4 — ML Evaluation:** complete.
+  - separate evaluation package compares stored predictions with
+    ground-truth labels only at reporting time
+  - precision, recall, F1-score, confusion matrix, false positives, and false
+    negatives
+  - predictions without labels and labels for unpredicted events are excluded
+    with explicit counts; undefined metrics display as `N/A`
+  - dashboard model outputs show evaluation metrics, confusion matrix, and
+    bounded false-positive/false-negative tables
+  - evaluation never modifies telemetry, labels, model runs, or predictions
+- **Milestone 5 — Ollama AI Explanations:** complete.
+  - local-only Ollama inference grounded in actual telemetry and ML results
+  - LLM never generates or overrides anomaly predictions or scores
+  - evidence-grounded summaries, hypotheses, and recommendations marked
+    unverified
+  - graceful handling for unavailable Ollama, missing model, timeouts, and
+    malformed responses
+  - evaluation labels excluded from evidence and prompts; explanations not
+    persisted
+- **Milestone 6 — Local Demo Web Application:** complete.
+  - independent `src/demo_app/` loopback-only standard-library HTTP app
+  - synthetic accounts and data, login/logout, dashboard, profile, and search
+  - server-side in-memory sessions, CSRF, escaped HTML, security headers
+  - privacy-safe in-memory request observations for later telemetry collection
+  - no SentinelLens SQLite/dashboard integration yet
+- **Milestone 7 — Automatic Telemetry Collection:** complete.
+  - automatic `DemoTelemetryCollector` subscribed to the independent demo app's
+    privacy-safe request observations and a `python -m src.collection` runner
+  - captured timestamp, fixed endpoint label, HTTP method, status code,
+    duration, error count, per-request volume, and best-effort local process
+    CPU/memory percentages
+  - reviewed additive schema migration versions 1-3 with `schema_migrations`,
+    nullable request metadata columns, and `test_runs`/`test_results` tables
+  - legacy/CSV historical data preserved with NULL metadata; no passwords,
+    tokens, cookies, usernames, query strings, profile text, or search terms
+    collected
+- **Milestone 8 — Playwright QA Integration:** complete.
+  - Python Playwright runner built a temporary loopback demo server and
+    collector per run with unique test-run IDs
+  - correlated every collected request during a run with stored individual
+    test results via `test_run_id`
+  - suite-level results, per-case results, browser/context isolation, missing-
+    browser infrastructure error handling
+  - cross-run summaries, baseline comparison, deterministic operational
+    pattern detection, and chronological performance trends
+- **Milestone 9 — QA Intelligence and Reporting:** complete.
+  - deterministic test-run reports with case results, endpoint telemetry
+    summary, baseline comparison, and evidence-backed findings
+  - downloadable Markdown and JSON reports plus Markdown/JSON performance
+    trends through CLI and dashboard
+  - local Ollama report explanation grounded only in deterministic report
+    evidence, strictly parsed, marked unverified, and never mutating stored
+    data; labels and raw test error messages excluded from prompts
 
 ## Architectural principles
 
@@ -270,7 +548,9 @@ are complete, while artifacts and integration (Tasks 3.4-3.5) are not started.
 - The default generated dataset in `data/raw/` contains 5,000 telemetry events
   and 5,000 matching labels, including 250 injected anomalies.
 - The local SQLite database `data/sentinel_lens.db` contains 5,000 telemetry
-  events and 5,000 evaluation labels after import.
+  events and 5,000 evaluation labels after import and is at schema version 3
+  (additive migration applied; historical metadata columns remain NULL; 0
+  collected demo rows, 0 QA test runs, 0 model runs, and 0 model predictions).
 - The Streamlit dashboard in `app.py` provides overview metrics, a filtered
   and paginated telemetry explorer, and separate in-memory CSV uploads using
   the stream import adapter.
@@ -291,6 +571,58 @@ are complete, while artifacts and integration (Tasks 3.4-3.5) are not started.
   labels: the 1,000 held-out rows produced event-aligned predictions and finite
   anomaly scores (83 predicted anomalies by the model; this is not a quality
   metric).
+- Verified Task 3.4 artifact persistence against the local database without
+  accessing labels: saving and reloading a 4,000-row trained model in a
+  temporary directory restored identical config, metadata, checksum
+  verification, and predictions for all 1,000 held-out rows.
+- Verified Task 3.5 pipeline/database integration against a temporary copy of
+  the local database without accessing labels: 4,000 training rows and 1,000
+  held-out rows produced 1,000 stored predictions, 83 predicted anomalies, an
+  idempotent replay, and unchanged labels. The project database itself retains
+  5,000 telemetry events, 5,000 labels, and empty model-output tables.
+- Verified Milestone 4 evaluation against a temporary copy of the local database:
+  a default Isolation Forest run produced 1,000 predictions evaluated against
+  1,000 matching labels (0 missing labels; 4,000 labels for unpredicted training
+  events ignored), with TP=49, TN=916, FP=34, FN=1, precision ~0.5904,
+  recall 0.98, and F1 ~0.7368; stored labels were unchanged. Evaluation results
+  are calculated on demand and are not persisted.
+- Verified Milestone 5 live local Ollama explanations against a temporary copy
+  of the local database under `/tmp/opencode`: evidence selected the top 3
+  predicted anomalies by descending stored anomaly score (out of 83 predicted
+  anomalies from 1,000 stored predictions), `qwen3:8b` returned valid structured
+  JSON with summary, hypotheses, and recommendations in 273.27 seconds on CPU,
+  and stored predictions/labels remained unchanged; explanations are not
+  persisted. The default request timeout is 600 seconds.
+- Verified Milestone 6 demo app through 95 focused tests and a live subprocess
+  smoke test: loopback-only server, synthetic login/logout/dashboard/profile/
+  search workflows, CSRF and HTML-escaping checks, privacy-safe in-memory
+  observations (no sensitive values), and unchanged local SQLite database.
+  Demo accounts/sessions/profile edits/observations are in-memory only and
+  reset on restart; no demo data is persisted.
+- Verified Milestones 7-9 through 63 focused new tests and the full **543
+  passed** suite (2026-12-24):
+  - `tests/test_telemetry_collection.py` (30 tests): versioned migrations for
+    fresh/legacy/partial/CSV-imported databases, immutable collected-event and
+    QA models, row/status validation, duplicate-safe inserts, collector
+    buffering/flush/error isolation/test-run association, local resource
+    sampler clamping/fallbacks, collection CLI shutdown flush, and live demo
+    requests proving no secrets/queries/profile text are stored.
+  - `tests/test_qa_integration.py` (10 tests): telemetry summaries, default and
+    explicit baseline comparisons, deterministic operational pattern
+    thresholds, trend ordering/bounds, dashboard query helpers, Playwright
+    validation/browser resolution, missing-browser error finalization, live
+    Playwright pass/failure correlation tests, and QA CLI paths.
+  - `tests/test_qa_reports.py` (23 tests): deterministic report building,
+    Markdown/JSON rendering and downloads, trend rendering, label-free
+    explanation evidence/prompts, strict response parsing, read-only local
+    Ollama generation with fake transport, report CLI outputs/errors, and
+    dashboard QA section/report controls/explanation display.
+  - Live CLI smoke (2026-12-24): collection CLI captured safe search/login
+    request rows and flushed 2 rows on interrupt without storing query/query
+    credentials; Playwright CLI ran two full 6-test suites (21 telemetry rows
+    each, status passed); report CLI rendered comparison with prior run and
+    performance trends. A copy of the local database migrated to schema version
+    3 while preserving 5,000 telemetry events and 5,000 labels.
 - Generated CSV files and SQLite databases are ignored by Git and must be
   recreated locally using the documented commands.
 
@@ -300,15 +632,38 @@ are complete, while artifacts and integration (Tasks 3.4-3.5) are not started.
 |---|---|
 | `src/data/generate.py` | Generate deterministic synthetic telemetry and labels; write CSV files and provide generator CLI |
 | `src/data/ingestion.py` | Validate path-based or in-memory telemetry/label CSV headers/rows; report issues; skip malformed rows and duplicates |
-| `src/data/storage.py` | SQLite schema and repository for telemetry events, evaluation labels, read-only overview, and filtered/paginated queries |
+| `src/data/migrations.py` | Versioned additive SQLite schema migrations (baseline, nullable request metadata, QA test-run/result tables) |
+| `src/data/storage.py` | SQLite repository and schema initialization via migrations for telemetry, labels, collected request metadata, model runs/predictions, QA runs/results, overview counts, and filtered/paginated queries |
 | `src/data/importer.py` | Orphan-safe, idempotent path- or stream-based CSV-to-SQLite import workflow and CLI |
-| `src/dashboard/queries.py` | Streamlit-free typed filter, pagination, overview, and read-only query helpers |
-| `src/dashboard/ui.py` | Streamlit dashboard UI: overview, telemetry explorer, CSV upload feedback, and UI helpers |
+| `src/dashboard/queries.py` | Streamlit-free typed filter, pagination, overview, telemetry/label/model-output read-only query helpers |
+| `src/dashboard/ui.py` | Streamlit dashboard UI: overview, telemetry explorer, CSV upload feedback, separate model outputs/run trigger, and UI helpers |
 | `src/features/engineering.py` | Numeric telemetry feature selection, validation, immutable matrix, and event-ID mapping |
 | `src/features/splitting.py` | Deterministic chronological train/evaluation feature-matrix splitting |
 | `src/models/isolation_forest.py` | Isolation Forest configuration, training, event-aligned predictions/scores, and validation |
+| `src/models/artifacts.py` | Local model artifact/metadata persistence, versioning, checksum validation, and safe loading checks |
+| `src/models/pipeline.py` | Database-backed telemetry-to-feature-to-model-to-prediction pipeline with idempotent model-output storage |
+| `src/evaluation/metrics.py` | Label-safe prediction/label alignment, evaluation metrics, confusion matrix, and false-positive/false-negative details |
+| `src/llm/models.py` | Immutable grounded-evidence and unverified-explanation data models with validation |
+| `src/llm/prompts.py` | Evidence-only prompt builder, strict system prompt, and JSON response schema |
+| `src/llm/client.py` | Local-only standard-library Ollama HTTP client with bounded options and error mapping |
+| `src/llm/explanations.py` | Evidence selection, strict response parsing, and stored-run explanation service |
+| `src/demo_app/data.py` | Synthetic demo accounts, PBKDF2 password hashes, validated profile updates, and bounded catalog search |
+| `src/demo_app/state.py` | In-memory demo sessions, TTL/session cap, CSRF checks, and authenticated demo services |
+| `src/demo_app/views.py` | Escaped server-rendered HTML pages for demo login, dashboard, profile, search, and error states |
+| `src/demo_app/instrumentation.py` | Privacy-safe validated in-memory request observations and observer subscriptions |
+| `src/demo_app/server.py` | Loopback-only standard-library HTTP server, routing, bounded form parsing, security headers |
+| `src/demo_app/__main__.py` | `python -m src.demo_app` CLI for the local demo app |
+| `src/collection/collector.py` | Automatic privacy-safe telemetry collector subscribing to `RequestInstrumentation`, buffering/flushing rows and associating active QA runs |
+| `src/collection/resources.py` | Best-effort local process CPU/memory percentage sampler with clamped 0-100 fallbacks |
+| `src/collection/__main__.py` | `python -m src.collection` runner serving the demo app with automatic collection |
+| `src/qa/playwright_runner.py` | Python Playwright QA runner with temporary loopback demo server/collector, unique run IDs, browser context isolation, and result storage |
+| `src/qa/analysis.py` | Test-run telemetry summaries, comparisons, deterministic operational patterns, and chronological performance trends |
+| `src/qa/__main__.py` | `python -m src.qa` Playwright QA suite CLI |
+| `src/reports/models.py` | Deterministic per-test-run QA report model and builder |
+| `src/reports/rendering.py` | Downloadable Markdown/JSON report and performance-trend renderers and file writer |
+| `src/reports/explanations.py` | Evidence-grounded local Ollama QA report explanation builder, strict parser, and read-only generator |
+| `src/reports/__main__.py` | `python -m src.reports` report/trends CLI with optional output path and Ollama explanation |
 | `app.py` | Thin Streamlit dashboard entry point |
-| `src/llm/`, `src/reports/` | Empty placeholder packages for future milestones |
 
 ## Dependencies
 
@@ -317,23 +672,47 @@ are complete, while artifacts and integration (Tasks 3.4-3.5) are not started.
   own transitive dependencies)
 - ML dependency: `scikit-learn>=1.8,<2.0` (tested with 1.10.0; installed
   scipy 1.18.1, joblib 1.6.0, threadpoolctl 3.8.0, and cloudpickle 3.1.3 as
-  transitive dependencies; numpy 2.5.5 was already present)
-- Standard library used by data and feature layers: `csv`, `sqlite3`, `random`,
-  `math`, `dataclasses`, `datetime`, `argparse`, `pathlib`, `collections.abc`
+  transitive dependencies; numpy 2.5.5 was already present). Task 3.4 uses the
+  already-installed joblib 1.6.0 for local estimator serialization; no new
+  dependency was added.
+- Standard library used by data, feature, and ML layers: `csv`, `sqlite3`,
+  `random`, `math`, `dataclasses`, `datetime`, `argparse`, `pathlib`,
+  `collections.abc`; Task 3.4 adds `hashlib`, `json`, `os`, `platform`,
+  `tempfile`; Task 3.5 adds `timezone` usage from `datetime`; Milestone 4 uses
+  only existing standard library modules; Milestone 5 adds `urllib.request`,
+  `urllib.error`, and `urllib.parse` usage from the standard library;
+  Milestone 6 demo app uses `http.server`, `http.cookies`, `secrets`, `hmac`,
+  `hashlib`, `html`, `threading`, and `time` from the standard library only.
+- Local Ollama runtime: available at `http://127.0.0.1:11434` with `qwen3:8b`
+  installed locally (default explanation model); not a Python package
+  dependency. CPU inference is slow (273.27 seconds measured for 3 anomalies);
+  default client timeout is 600 seconds.
 - Test dependency: `pytest>=8.0` (latest local run: pytest 9.2.0)
-- Task 3.1 added no dependencies; Task 3.2 added scikit-learn.
-- Planned but not installed/implemented: Ollama, demo web application,
-  Playwright, QA reporting tooling.
+- Task 3.1 added no dependencies; Task 3.2 added scikit-learn; Tasks 3.3-3.5
+  and Milestones 4-6 added no new Python dependencies.
+- Browser QA dependency: `playwright>=1.66,<2.0` (tested with 1.66.1). Live
+  browser runs in this environment use installed system Chrome
+  (`/usr/bin/google-chrome`) via automatic resolution or
+  `SENTINEL_LENS_BROWSER_PATH`; Playwright's default browser is the fallback.
+- Milestones 7-9 added no other Python dependencies; reporting/trends are
+  deterministic local code and explanations use the existing local Ollama HTTP
+  client.
 
 ## Tests
 
-- Latest result: **228 passed** (2026-12-23), command:
+- Latest result: **543 passed** (2026-12-24), command:
   `.venv/bin/python -m pytest -q`
 - Baseline history: the earlier roadmap request cited 97 tests (the Task 2.3
   baseline before the upload-message follow-up); the suite was 103 passing
   before Task 3.1 added 35 focused feature-engineering tests (138 total), Task
   3.2 added 74 focused feature-splitting, training, and hardening tests (212
-  total), and Task 3.3 added 16 prediction tests.
+  total), Task 3.3 added 16 prediction tests (228 total), Task 3.4 added 43
+  artifact/metadata persistence tests (271 total), Task 3.5 added 35
+  integration/storage/query/dashboard model-output tests (306 total),
+  Milestone 4 added 19 evaluation/query/UI tests (325 total), Milestone 5
+  added 60 explanation tests (385 total), Milestone 6 added 95 demo-app
+  tests (480 total), and Milestones 7-9 added 63 collection/QA/report tests
+  (543 total).
 - Task 2.1 focused result: **41 passed**
   (`tests/test_storage.py tests/test_dashboard_queries.py`)
 - Task 2.2 focused result: **27 passed**
@@ -346,28 +725,58 @@ are complete, while artifacts and integration (Tasks 3.4-3.5) are not started.
   `tests/test_isolation_forest.py`
 - Task 3.3 focused result: **16 passed** (`tests/test_anomaly_predictions.py`);
   combined feature/training/prediction focused run: **125 passed**
+- Task 3.4 focused result: **43 passed** (`tests/test_model_artifacts.py`);
+  combined feature/training/prediction/artifact focused run: **168 passed**
+- Task 3.5 focused result: **95 passed** across `tests/test_storage.py`,
+  `tests/test_model_pipeline.py`, `tests/test_dashboard_queries.py`, and
+  `tests/test_dashboard_ui.py`
+- Milestone 4 focused result: **66 passed** across
+  `tests/test_evaluation.py`, `tests/test_dashboard_queries.py`, and
+  `tests/test_dashboard_ui.py`
+- Milestone 5 focused result: **86 passed** across
+  `tests/test_llm_explanations.py` and `tests/test_dashboard_ui.py`
+- Milestone 6 focused result: **95 passed** (`tests/test_demo_app.py`)
+- Milestones 7-9 focused result: **63 passed** across
+  `tests/test_telemetry_collection.py`, `tests/test_qa_integration.py`, and
+  `tests/test_qa_reports.py`
 - Test files:
   - `tests/test_generate.py` (16 tests)
   - `tests/test_ingestion.py` (10 tests)
-  - `tests/test_storage.py` (18 tests)
+  - `tests/test_storage.py` (33 tests)
   - `tests/test_importer.py` (2 tests)
-  - `tests/test_dashboard_queries.py` (23 tests)
+  - `tests/test_dashboard_queries.py` (25 tests)
   - `tests/test_stream_upload.py` (15 tests)
-  - `tests/test_dashboard_ui.py` (19 tests)
+  - `tests/test_dashboard_ui.py` (33 tests)
   - `tests/test_feature_engineering.py` (53 tests)
   - `tests/test_feature_splitting.py` (16 tests)
   - `tests/test_isolation_forest.py` (40 tests)
   - `tests/test_anomaly_predictions.py` (16 tests)
+  - `tests/test_model_artifacts.py` (43 tests)
+  - `tests/test_model_pipeline.py` (15 tests)
+  - `tests/test_evaluation.py` (15 tests)
+  - `tests/test_llm_explanations.py` (53 tests)
+  - `tests/test_demo_app.py` (95 tests)
+  - `tests/test_telemetry_collection.py` (30 tests)
+  - `tests/test_qa_integration.py` (10 tests)
+  - `tests/test_qa_reports.py` (23 tests)
 
 ## Database status
 
 - Local path: `data/sentinel_lens.db` (ignored by Git)
-- Tables: `telemetry_events`, `evaluation_labels`
+- Tables: `telemetry_events`, `evaluation_labels`, `model_runs`,
+  `model_predictions`, `test_runs`, `test_results`, `schema_migrations`
+  (schema version 3)
 - Stored telemetry events: 5,000
 - Stored evaluation labels: 5,000
+- Stored model runs: 0
+- Stored model predictions: 0
+- Collected demo telemetry rows: 0
+- Stored QA test runs / test results: 0 / 0
 - Injected anomalies: 250 (`error_burst`: 67, `resource_pressure`: 58,
   `latency_spike`: 59, `traffic_surge`: 66)
 - Re-importing the same CSV files inserts 0 records and skips all duplicates.
+- Generated explanations are held only in Streamlit session state and are not
+  stored in SQLite.
 
 ## GitHub publication status
 
@@ -381,32 +790,73 @@ are complete, while artifacts and integration (Tasks 3.4-3.5) are not started.
 - Remote URL: `https://github.com/Stephenpaps/SentinelLens.git`
 - A follow-up commit records these publication details in project memory and
   README; inspect `git log -1 --format=%H` for the current HEAD.
-- Current working tree before this session's completion commit held Milestone 2
-  Tasks 2.1-2.3, upload-message follow-up, roadmap documentation, and
-  Milestone 3 Tasks 3.1-3.3. Following Task 3.3 verification, all pending
-  changes were committed and pushed to `origin/main`; inspect
-  `git log -1 --format=%H` for the current HEAD. No force-push or history
-  rewrite.
+- Following Task 3.3 verification, all pending changes through Task 3.3 were
+  committed and pushed to `origin/main` (`6285bfb`). Task 3.4, Task 3.5, and
+  Milestones 4-9 (including `src/demo_app/`, `src/collection/`, `src/qa/`,
+  `src/reports/`, `src/data/migrations.py`, tests, and documentation) were
+  committed and pushed to `origin/main` on 2026-12-24 after explicit user
+  approval following 543 passing tests and a successful browser smoke check
+  of the Streamlit dashboard (`http://127.0.0.1:8501`, HTTP 200, no page or
+  console errors, QA test-runs/reports section visible). Inspect `git log -1`
+  for the current commit hash. No force-push or history rewrite.
 
 ## Known issues
 
-- Endpoint, HTTP method, and status-code dashboard fields are deferred because
-  the retained telemetry schema does not contain those columns; endpoint-specific
-  ML baselines require a later reviewed schema migration.
+- Milestone 7 adds schema version 3 (additive migrations v1-v3): nullable
+  `endpoint`, `http_method`, `response_status`, and `test_run_id` columns on
+  `telemetry_events` plus `test_runs` and `test_results` tables. Historical CSV
+  imports keep NULL metadata and remain compatible; the model feature set stays
+  the five approved numeric measurements (request metadata is not a model
+  input). Collected response times use a 0.001 ms floor to satisfy the existing
+  positive-duration constraint, collected request volume is 1 per request,
+  error count is 1 for status >= 400, and local CPU/memory are best-effort
+  process samples clamped to 0-100 with safe 0 fallbacks.
 - The dashboard has no authentication and is intended for local synthetic data
   only.
 - The dashboard does not yet chart time series or show a browsable
-  evaluation-label table; labels appear as separate overview counts and upload
-  results/issues.
+  evaluation-label table; labels appear as separate overview counts, upload
+  results/issues, and the selected-run evaluation report.
 - Task 3.1 feature preparation, Task 3.2 in-memory Isolation Forest training,
-  and Task 3.3 event-aligned predictions/scores exist, but model artifact and
-  metadata persistence, model-output database storage, and dashboard
-  integration do not exist yet (Tasks 3.4-3.5). No model quality metrics have
-  been calculated.
-- Evaluation reporting (Milestone 4), Ollama integration (Milestone 5), the
-  demo web application (Milestone 6), automatic telemetry collection
-  (Milestone 7), Playwright QA integration (Milestone 8), and QA
-  intelligence/reporting (Milestone 9) are not implemented yet.
+  Task 3.3 event-aligned predictions/scores, Task 3.4 local artifact and
+  metadata persistence, Task 3.5 database model-output storage and separate
+  dashboard display/run trigger, and Milestone 4 evaluation metrics/reporting
+  exist. Evaluation compares stored predictions with current stored labels on
+  demand and displays precision, recall, F1-score, confusion matrix, false
+  positives, and false negatives. Predictions without matching labels are
+  excluded with a count, labels for unpredicted events are ignored with a
+  count, undefined metrics show `N/A`, evaluation results are not persisted, and
+  false-positive/false-negative tables preview the first 50 cases each. The
+  dashboard model-output section previews the first 50 predictions for the
+  selected run and the latest 200 model runs, and its run button uses the
+  default Isolation Forest configuration and 80/20 split only. Artifact files
+  use joblib/pickle serialization and must only be loaded from trusted local
+  sources; schema versioning is currently version 1 and scikit-learn version
+  compatibility is recorded but not auto-migrated.
+- Milestone 5 adds local-only Ollama explanations in `src/llm/` and a grounded
+  explanation panel in the selected-run dashboard model-outputs section.
+  Explanations use only stored telemetry and model predictions (top 5
+  predicted anomalies by default, max 20; label-free) and are marked
+  unverified. Generated explanations are not persisted, require at least one
+  predicted anomaly, and handle Ollama unavailable/timeout/malformed responses
+  gracefully. CPU inference is slow: measured live local inference was 273.27
+  seconds for 3 anomalies with `qwen3:8b`, so the default request timeout is 600
+  seconds. The model may still hallucinate or produce incomplete
+  hypotheses/recommendations, which must never be treated as verified facts.
+- Milestone 6 adds the independent local demo web application in
+  `src/demo_app/` (loopback-only synthetic accounts, in-memory sessions/profile
+  edits/reset on restart, privacy-safe request observations, no SQLite or
+  dashboard imports). Milestone 7 keeps `src/demo_app/` independent and adds
+  `src/collection/` to subscribe/persist privacy-safe rows; passwords, tokens,
+  cookies, usernames, raw paths/queries, profile text, and search terms are
+  never stored. Milestone 8 adds `src/qa/` with Python Playwright, temporary
+  loopback demo server/collector per run, unique run IDs, per-case results,
+  suite status finalization, deterministic summaries/comparisons/patterns, and
+  trends. Milestone 9 adds `src/reports/` deterministic Markdown/JSON reports,
+  dashboard report controls/downloads, and optional read-only local Ollama
+  explanations grounded in report evidence only (labels and raw test error
+  messages excluded from prompts; explanations marked unverified). Report
+  thresholds are deterministic heuristics, not ML, and the local Ollama model
+  may still be incomplete or incorrect.
 - Generated CSV files and SQLite database are not versioned; recreate them
   after cloning.
 - Synthetic anomaly labels represent injected simulation scenarios, not real
@@ -416,12 +866,15 @@ are complete, while artifacts and integration (Tasks 3.4-3.5) are not started.
 
 ## Next milestone
 
-**Milestone 3 — ML Anomaly Detection:** Tasks 3.1-3.3 feature engineering,
-Isolation Forest training, and prediction/scoring are complete; Task 3.4
-model artifact and metadata management is not started.
+**Milestone 5 — Ollama AI Explanations:** complete.
+
+**Milestone 6 — Local Demo Web Application:** complete.
+
+**Milestone 7 — Automatic Telemetry Collection:** complete.
+**Milestone 8 — Playwright QA Integration:** complete.
+**Milestone 9 — QA Intelligence and Reporting:** complete.
 
 ## Immediate next task
 
-Task 3.4 is next and awaits explicit user approval. Stop after Task 3.3; do not
-implement artifact/metadata persistence, database/model-output storage,
-dashboard integration, evaluation, or any future milestone until approved.
+Milestones 0-9 are implemented, tested, documented, and committed/pushed to
+`origin/main` on 2026-12-24 following explicit user approval.

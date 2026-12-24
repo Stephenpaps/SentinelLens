@@ -16,10 +16,18 @@ from src.dashboard.queries import (
     build_telemetry_filters,
     get_overview,
     query_evaluation_labels,
+    query_model_evaluation,
+    query_model_predictions,
+    query_model_runs,
     query_telemetry_events,
 )
 from src.data.generate import GroundTruthLabel, TelemetryEvent
 from src.data.storage import TelemetryDatabase
+from src.evaluation import evaluate_model_predictions
+from src.models import (
+    IsolationForestConfig,
+    run_isolation_forest_pipeline,
+)
 
 
 def _make_database(tmp_path: Path) -> TelemetryDatabase:
@@ -269,3 +277,94 @@ def test_query_evaluation_labels_paginates_and_stays_separate(
     assert overview.total_events == 7
     assert overview.evaluation_label_count == 7
     assert overview.evaluation_anomaly_count == 3
+
+
+def test_model_output_query_helpers_paginate_and_stay_separate(
+    tmp_path: Path,
+) -> None:
+    database = _make_database(tmp_path)
+
+    assert query_model_runs(database).total == 0
+    assert query_model_predictions(database, "missing").total == 0
+
+    first = run_isolation_forest_pipeline(
+        database,
+        run_id="run-old",
+        config=IsolationForestConfig(n_estimators=5, random_state=7),
+        created_at="2026-01-01T00:00:00Z",
+    )
+    second = run_isolation_forest_pipeline(
+        database,
+        run_id="run-new",
+        config=IsolationForestConfig(n_estimators=5, random_state=7),
+        created_at="2026-01-02T00:00:00Z",
+    )
+
+    runs_page = query_model_runs(
+        database, pagination=Pagination(page=1, page_size=1)
+    )
+    assert [run.run_id for run in runs_page.items] == ["run-new"]
+    assert runs_page.total == 2
+    assert runs_page.total_pages == 2
+    assert runs_page.has_next is True
+
+    second_runs_page = query_model_runs(
+        database, pagination=Pagination(page=2, page_size=1)
+    )
+    assert [run.run_id for run in second_runs_page.items] == ["run-old"]
+    assert second_runs_page.has_previous is True
+
+    predictions_page = query_model_predictions(
+        database,
+        "run-new",
+        pagination=Pagination(page=1, page_size=1),
+    )
+    assert predictions_page.total == second.stored_run.prediction_count
+    assert len(predictions_page.items) == 1
+    assert predictions_page.items[0].event_id == sorted(
+        second.predictions.event_ids
+    )[0]
+    assert predictions_page.total_pages == second.stored_run.prediction_count
+
+    overview = get_overview(database)
+    assert overview.model_run_count == 2
+    assert overview.model_prediction_count == (
+        first.stored_run.prediction_count + second.stored_run.prediction_count
+    )
+    assert overview.evaluation_label_count == 7
+
+    telemetry_page = query_telemetry_events(database)
+    assert telemetry_page.total == 7
+    assert all(
+        not hasattr(event, "predicted_anomaly") for event in telemetry_page.items
+    )
+
+
+def test_query_model_evaluation_compares_stored_run_with_separate_labels(
+    tmp_path: Path,
+) -> None:
+    database = _make_database(tmp_path)
+    run_isolation_forest_pipeline(
+        database,
+        run_id="eval-run",
+        config=IsolationForestConfig(n_estimators=5, random_state=7),
+        created_at="2026-01-01T00:00:00Z",
+    )
+    predictions = database.fetch_model_predictions("eval-run")
+    labels = database.fetch_labels()
+
+    report = query_model_evaluation(database, "eval-run")
+
+    assert report == evaluate_model_predictions(
+        predictions, labels, run_id="eval-run"
+    )
+    assert report.run_id == "eval-run"
+    assert report.prediction_count == len(predictions)
+    assert report.evaluated_count == len(predictions)
+    assert report.missing_label_count == 0
+    assert report.ignored_label_count == len(labels) - len(predictions)
+    assert database.fetch_model_predictions("eval-run") == predictions
+    assert database.fetch_labels() == labels
+
+    with pytest.raises(ValueError, match="does not exist"):
+        query_model_evaluation(database, "missing-run")

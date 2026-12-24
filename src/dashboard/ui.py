@@ -4,8 +4,9 @@ This module is the only dashboard layer that imports Streamlit. Database reads
 go through the typed query helpers in :mod:`src.dashboard.queries`, and CSV
 uploads go through the existing in-memory stream import adapter.
 
-Evaluation labels are shown only as separate evaluation metrics and upload
-issues; they are never mixed into telemetry rows or treated as model features.
+Evaluation labels are shown only in separate evaluation metrics and reports;
+they are never mixed into telemetry rows or used as model features or model
+inputs.
 """
 
 from __future__ import annotations
@@ -14,16 +15,22 @@ import csv
 import io
 import sqlite3
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import streamlit as st
 
 from src.dashboard.queries import (
+    MAX_PAGE_SIZE,
     Pagination,
     TelemetryFilters,
     build_telemetry_filters,
     get_overview,
+    get_performance_trends,
+    get_test_run_report,
+    query_model_evaluation,
+    query_model_predictions,
+    query_model_runs,
     query_telemetry_events,
 )
 from src.data.generate import (
@@ -33,7 +40,32 @@ from src.data.generate import (
 )
 from src.data.importer import ImportSummary, import_csv_streams
 from src.data.ingestion import CsvImportError, CsvSchemaError, RowIssue
-from src.data.storage import TelemetryDatabase, TelemetryOverview
+from src.data.storage import (
+    ModelPrediction,
+    StoredModelRun,
+    TelemetryDatabase,
+    TelemetryOverview,
+)
+from src.evaluation import EvaluationMismatch, EvaluationReport
+from src.llm import (
+    DEFAULT_EXPLANATION_ANOMALY_LIMIT,
+    DEFAULT_OLLAMA_BASE_URL,
+    DEFAULT_OLLAMA_MODEL,
+    AnomalyEvidence,
+    GroundedExplanation,
+    OllamaClient,
+    OllamaError,
+    OllamaResponseError,
+    OllamaTimeoutError,
+    OllamaUnavailableError,
+    explain_stored_run,
+)
+from src.reports import (
+    generate_report_explanation,
+    render_report_json,
+    render_report_markdown,
+)
+from src.models import run_isolation_forest_pipeline
 
 ERROR_FILTER_OPTIONS = ("All events", "With errors", "Without errors")
 _ERROR_FILTER_VALUES: dict[str, bool | None] = {
@@ -44,6 +76,8 @@ _ERROR_FILTER_VALUES: dict[str, bool | None] = {
 PAGE_SIZE_OPTIONS = (10, 25, 50, 100)
 DEFAULT_PAGE_SIZE_INDEX = 2
 ISSUES_PREVIEW_LIMIT = 20
+MODEL_PREDICTIONS_PREVIEW_SIZE = 50
+EVALUATION_CASES_PREVIEW_SIZE = 50
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +141,87 @@ def telemetry_event_row(event: TelemetryEvent) -> dict[str, object]:
         "request_volume": event.request_volume,
         "cpu_utilization_pct": event.cpu_utilization_pct,
         "memory_utilization_pct": event.memory_utilization_pct,
+    }
+
+
+def model_run_row(run: StoredModelRun) -> dict[str, object]:
+    """Return a table row describing one stored model run."""
+    return {
+        "run_id": run.run_id,
+        "created_at": run.created_at,
+        "model_type": run.model_type,
+        "n_estimators": run.n_estimators,
+        "max_samples": run.max_samples,
+        "contamination": run.contamination,
+        "random_state": run.random_state,
+        "training_row_count": run.training_row_count,
+        "prediction_count": run.prediction_count,
+        "predicted_anomaly_count": run.predicted_anomaly_count,
+    }
+
+
+def model_prediction_row(prediction: ModelPrediction) -> dict[str, object]:
+    """Return a table row containing only stored model output fields."""
+    return {
+        "event_id": prediction.event_id,
+        "predicted_anomaly": prediction.predicted_anomaly,
+        "anomaly_score": prediction.anomaly_score,
+    }
+
+
+def format_evaluation_metric(value: float | None) -> str:
+    """Format a precision/recall/F1 value, using N/A when undefined."""
+    if value is None:
+        return "N/A"
+    return f"{value:.4f}"
+
+
+def confusion_matrix_rows(report: EvaluationReport) -> list[dict[str, object]]:
+    """Return a readable two-row confusion matrix for evaluation display."""
+    return [
+        {
+            "prediction": "Predicted anomaly",
+            "actual_anomaly": report.true_positive_count,
+            "actual_normal": report.false_positive_count,
+        },
+        {
+            "prediction": "Predicted normal",
+            "actual_anomaly": report.false_negative_count,
+            "actual_normal": report.true_negative_count,
+        },
+    ]
+
+
+def evaluation_mismatch_row(
+    mismatch: EvaluationMismatch,
+) -> dict[str, object]:
+    """Return evaluation-only details for one false positive or negative."""
+    return {
+        "event_id": mismatch.event_id,
+        "anomaly_score": mismatch.anomaly_score,
+        "actual_anomaly": mismatch.actual_anomaly,
+        "anomaly_type": mismatch.anomaly_type,
+    }
+
+
+def explanation_evidence_row(
+    rank: int, anomaly: AnomalyEvidence
+) -> dict[str, object]:
+    """Return exact observed telemetry and ML evidence for one anomaly."""
+    if isinstance(rank, bool) or not isinstance(rank, int) or rank < 1:
+        raise ValueError("rank must be a positive integer")
+    if not isinstance(anomaly, AnomalyEvidence):
+        raise TypeError("anomaly must be an AnomalyEvidence")
+    return {
+        "evidence_rank": rank,
+        "event_id": anomaly.event_id,
+        "timestamp": anomaly.timestamp,
+        "anomaly_score": anomaly.anomaly_score,
+        "response_time_ms": anomaly.response_time_ms,
+        "error_count": anomaly.error_count,
+        "request_volume": anomaly.request_volume,
+        "cpu_utilization_pct": anomaly.cpu_utilization_pct,
+        "memory_utilization_pct": anomaly.memory_utilization_pct,
     }
 
 
@@ -361,6 +476,25 @@ def render_overview(database: TelemetryDatabase) -> None:
         "inputs."
     )
 
+    st.markdown(
+        "**Model output metrics (separate from telemetry and evaluation labels)**"
+    )
+    model_columns = st.columns(3)
+    model_columns[0].metric(
+        "Stored model runs", f"{overview.model_run_count:,}"
+    )
+    model_columns[1].metric(
+        "Stored model predictions", f"{overview.model_prediction_count:,}"
+    )
+    model_columns[2].metric(
+        "Predicted anomalies (model)", f"{overview.predicted_anomaly_count:,}"
+    )
+    st.caption(
+        "Model outputs are stored separately from telemetry events and "
+        "evaluation labels. Evaluation metrics are calculated only in the "
+        "Model outputs section against stored ground-truth labels."
+    )
+
 
 def render_telemetry_explorer(database: TelemetryDatabase) -> None:
     """Render filters, pagination, and the telemetry-only event table."""
@@ -601,6 +735,500 @@ def render_csv_upload(database: TelemetryDatabase) -> None:
                     )
 
 
+def _render_evaluation_mismatches(
+    title: str,
+    mismatches: tuple[EvaluationMismatch, ...],
+    total_count: int,
+) -> None:
+    """Render a bounded evaluation table for false positives or negatives."""
+    st.markdown(f"**{title} ({total_count:,})**")
+    if not mismatches:
+        st.caption(f"No {title.lower()}.")
+        return
+    if total_count > EVALUATION_CASES_PREVIEW_SIZE:
+        st.caption(
+            f"Showing the first {EVALUATION_CASES_PREVIEW_SIZE:,} of "
+            f"{total_count:,} {title.lower()}."
+        )
+    st.dataframe(
+        [
+            evaluation_mismatch_row(mismatch)
+            for mismatch in mismatches[:EVALUATION_CASES_PREVIEW_SIZE]
+        ],
+        width="stretch",
+        hide_index=True,
+    )
+
+
+def render_model_evaluation(report: EvaluationReport) -> None:
+    """Render evaluation metrics and errors against separate ground truth."""
+    st.markdown("**Evaluation against stored ground-truth labels**")
+    st.caption(
+        "This section compares stored predictions with separate ground-truth "
+        "labels only after prediction. Labels are never model inputs and do "
+        "not alter stored predictions."
+    )
+    if report.evaluated_count == 0:
+        st.info(
+            "No stored ground-truth labels match this model run's predictions "
+            "yet."
+        )
+    else:
+        metric_columns = st.columns(4)
+        metric_columns[0].metric(
+            "Precision", format_evaluation_metric(report.precision)
+        )
+        metric_columns[1].metric(
+            "Recall", format_evaluation_metric(report.recall)
+        )
+        metric_columns[2].metric(
+            "F1-score", format_evaluation_metric(report.f1_score)
+        )
+        metric_columns[3].metric(
+            "Evaluated predictions", f"{report.evaluated_count:,}"
+        )
+        st.caption(
+            f"True positives: {report.true_positive_count:,} | True negatives: "
+            f"{report.true_negative_count:,} | False positives: "
+            f"{report.false_positive_count:,} | False negatives: "
+            f"{report.false_negative_count:,}. Predictions missing labels: "
+            f"{report.missing_label_count:,}. Stored labels for unpredicted "
+            f"events ignored: {report.ignored_label_count:,}."
+        )
+        st.dataframe(
+            confusion_matrix_rows(report),
+            width="stretch",
+            hide_index=True,
+        )
+    if report.evaluated_count == 0 and (
+        report.missing_label_count or report.ignored_label_count
+    ):
+        st.caption(
+            f"Predictions missing labels: {report.missing_label_count:,}. "
+            f"Stored labels for unpredicted events ignored: "
+            f"{report.ignored_label_count:,}."
+        )
+    if report.evaluated_count:
+        _render_evaluation_mismatches(
+            "False positives",
+            report.false_positives,
+            report.false_positive_count,
+        )
+        _render_evaluation_mismatches(
+            "False negatives",
+            report.false_negatives,
+            report.false_negative_count,
+        )
+
+
+def render_model_explanation(
+    database: TelemetryDatabase, selected_run: StoredModelRun
+) -> None:
+    """Render local Ollama explanation controls and generated output."""
+    st.markdown("**Grounded AI explanation (local Ollama)**")
+    st.caption(
+        "Generates an unverified explanation from stored telemetry and model "
+        f"outputs using local Ollama at {DEFAULT_OLLAMA_BASE_URL}. The model "
+        "never generates, changes, or overrides anomaly predictions or scores."
+    )
+    if selected_run.predicted_anomaly_count == 0:
+        st.info("This model run has no model-predicted anomalies to explain.")
+        return
+
+    model_name = st.text_input(
+        "Ollama model",
+        value=DEFAULT_OLLAMA_MODEL,
+        key="ollama_model_name",
+        help=(
+            "Name of a model already installed locally in Ollama. The default "
+            "model must be pulled locally before use."
+        ),
+    )
+    normalized_model_name = (
+        model_name.strip() if isinstance(model_name, str) else ""
+    )
+    if not normalized_model_name:
+        st.caption("Enter a local Ollama model name to generate an explanation.")
+    if st.button(
+        "Generate grounded explanation",
+        key="explain_model_run_button",
+        disabled=not normalized_model_name,
+    ):
+        try:
+            client = OllamaClient(model=normalized_model_name)
+            with st.spinner(
+                "Generating explanation with local Ollama..."
+            ):
+                explanation = explain_stored_run(
+                    database,
+                    selected_run.run_id,
+                    client=client,
+                    max_anomalies=DEFAULT_EXPLANATION_ANOMALY_LIMIT,
+                )
+        except OllamaTimeoutError as exc:
+            st.session_state.pop("last_model_explanation", None)
+            st.warning(f"AI explanation timed out: {exc}")
+        except OllamaUnavailableError as exc:
+            st.session_state.pop("last_model_explanation", None)
+            st.warning(f"AI explanation unavailable: {exc}")
+        except OllamaResponseError as exc:
+            st.session_state.pop("last_model_explanation", None)
+            st.error(f"AI explanation failed: {exc}")
+        except OllamaError as exc:
+            st.session_state.pop("last_model_explanation", None)
+            st.error(f"AI explanation failed: {exc}")
+        except (TypeError, ValueError, sqlite3.Error, OSError) as exc:
+            st.session_state.pop("last_model_explanation", None)
+            st.error(f"AI explanation failed: {exc}")
+        else:
+            st.session_state["last_model_explanation"] = explanation
+
+    stored = st.session_state.get("last_model_explanation")
+    if not (
+        isinstance(stored, GroundedExplanation)
+        and stored.run_id == selected_run.run_id
+    ):
+        return
+    evidence = stored.evidence
+    st.caption(
+        f"Generated locally by Ollama model {stored.model}. This explanation "
+        "is unverified, may be incomplete or incorrect, and does not change "
+        "stored predictions or anomaly scores."
+    )
+    st.markdown("**Observed evidence supplied to Ollama**")
+    st.caption(
+        f"Top {evidence.selected_anomaly_count:,} model-detected anomalies "
+        f"(out of {evidence.model_run.predicted_anomaly_count:,} predicted "
+        "anomalies), ordered by descending stored anomaly score. Stored "
+        f"telemetry averages across {evidence.telemetry_summary.event_count:,} "
+        f"events: response time "
+        f"{evidence.telemetry_summary.average_response_time_ms:.2f} ms, "
+        f"errors {evidence.telemetry_summary.average_error_count:.2f}, "
+        f"requests {evidence.telemetry_summary.average_request_volume:.2f}, "
+        f"CPU {evidence.telemetry_summary.average_cpu_utilization_pct:.2f}%, "
+        f"memory "
+        f"{evidence.telemetry_summary.average_memory_utilization_pct:.2f}%."
+    )
+    st.dataframe(
+        [
+            explanation_evidence_row(rank, anomaly)
+            for rank, anomaly in enumerate(evidence.anomalies, start=1)
+        ],
+        width="stretch",
+        hide_index=True,
+    )
+    st.markdown("**Generated summary and hypotheses (unverified)**")
+    st.markdown(stored.summary)
+    st.markdown("**Possible hypotheses (not confirmed causes)**")
+    if stored.hypotheses:
+        for hypothesis in stored.hypotheses:
+            st.markdown(f"- {hypothesis}")
+    else:
+        st.caption("No hypotheses were returned.")
+    st.markdown(
+        "**Suggested follow-up checks (unverified recommendations)**"
+    )
+    if stored.recommendations:
+        for recommendation in stored.recommendations:
+            st.markdown(f"- {recommendation}")
+    else:
+        st.caption("No recommendations were returned.")
+
+
+def render_model_outputs(database: TelemetryDatabase) -> None:
+    """Render stored model runs, predictions, and separate evaluation reports."""
+    st.subheader("Model outputs")
+    st.caption(
+        "Model runs and event-aligned predictions are stored in separate "
+        "tables from telemetry events and evaluation labels. This section "
+        "trains with the default Isolation Forest configuration on stored "
+        "telemetry, displays model outputs, and evaluates stored predictions "
+        "against separate ground-truth labels; labels are never used for "
+        "training or prediction."
+    )
+
+    event_count = database.count_events()
+    can_run_model = event_count >= 3
+    if st.button(
+        "Train Isolation Forest and store predictions",
+        key="run_model_button",
+        disabled=not can_run_model,
+    ):
+        now = datetime.now(timezone.utc)
+        run_id = "dashboard-" + now.strftime("%Y%m%dT%H%M%S%fZ")
+        try:
+            result = run_isolation_forest_pipeline(
+                database,
+                run_id=run_id,
+                created_at=now,
+            )
+        except (TypeError, ValueError, sqlite3.Error, OSError) as exc:
+            st.session_state.pop("last_model_run", None)
+            st.error(f"Model run failed: {exc}")
+        else:
+            st.session_state["last_model_run"] = result.stored_run
+            st.rerun()
+
+    if not can_run_model:
+        st.caption(
+            "At least 3 stored telemetry events are required to train and "
+            "evaluate an Isolation Forest split."
+        )
+
+    last_run = st.session_state.get("last_model_run")
+    if isinstance(last_run, StoredModelRun):
+        st.success(
+            f"Model run {last_run.run_id} stored with "
+            f"{last_run.prediction_count:,} predictions "
+            f"({last_run.predicted_anomaly_count:,} predicted anomalies)."
+        )
+
+    runs_page = query_model_runs(
+        database, Pagination(page=1, page_size=MAX_PAGE_SIZE)
+    )
+    if runs_page.total == 0:
+        st.info("No stored model runs yet.")
+        return
+
+    if runs_page.total > len(runs_page.items):
+        st.caption(
+            f"Showing the latest {len(runs_page.items):,} of "
+            f"{runs_page.total:,} stored model runs."
+        )
+    st.dataframe(
+        [model_run_row(run) for run in runs_page.items],
+        width="stretch",
+        hide_index=True,
+    )
+
+    run_ids = [run.run_id for run in runs_page.items]
+    selected_run_id = st.selectbox(
+        "Model run",
+        options=run_ids,
+        index=0,
+        key="model_run_selector",
+    )
+    selected_run = next(
+        run for run in runs_page.items if run.run_id == selected_run_id
+    )
+    run_columns = st.columns(3)
+    run_columns[0].metric(
+        "Model training rows", f"{selected_run.training_row_count:,}"
+    )
+    run_columns[1].metric(
+        "Model stored predictions", f"{selected_run.prediction_count:,}"
+    )
+    run_columns[2].metric(
+        "Model predicted anomalies",
+        f"{selected_run.predicted_anomaly_count:,}",
+    )
+    st.caption(
+        f"Run {selected_run.run_id} | created {selected_run.created_at} | "
+        f"{selected_run.model_type} n_estimators={selected_run.n_estimators}, "
+        f"max_samples={selected_run.max_samples}, "
+        f"contamination={selected_run.contamination}, "
+        f"random_state={selected_run.random_state}"
+    )
+
+    predictions_page = query_model_predictions(
+        database,
+        selected_run.run_id,
+        Pagination(page=1, page_size=MODEL_PREDICTIONS_PREVIEW_SIZE),
+    )
+    if predictions_page.total == 0:
+        st.caption("This model run has no stored predictions.")
+        return
+    st.caption(
+        f"Showing {len(predictions_page.items):,} of "
+        f"{predictions_page.total:,} stored predictions for this run "
+        "(higher anomaly scores mean more anomalous)."
+    )
+    st.dataframe(
+        [
+            model_prediction_row(prediction)
+            for prediction in predictions_page.items
+        ],
+        width="stretch",
+        hide_index=True,
+    )
+
+    try:
+        evaluation = query_model_evaluation(database, selected_run.run_id)
+    except (TypeError, ValueError, sqlite3.Error, OSError) as exc:
+        st.error(f"Evaluation failed: {exc}")
+    else:
+        render_model_evaluation(evaluation)
+
+    render_model_explanation(database, selected_run)
+
+
+def _safe_filename_fragment(value: str) -> str:
+    cleaned = "".join(
+        character if character.isalnum() or character in "-_." else "_"
+        for character in value
+    )
+    return cleaned[:80] or "qa_run"
+
+
+def render_qa_reports(database: TelemetryDatabase) -> None:
+    """Render stored Playwright QA runs, findings, trends, and downloads."""
+    st.header("QA test runs and reports")
+    total_runs = database.count_test_runs()
+    if total_runs == 0:
+        st.info(
+            "No Playwright QA test runs are stored yet. Run "
+            "`python -m src.qa` locally to create a correlated run."
+        )
+        return
+
+    runs = database.fetch_test_runs(limit=50)
+    run_labels = {
+        run.run_id: f"{run.run_id} ({run.status}, {run.started_at})"
+        for run in runs
+    }
+    selected_run_id = st.selectbox(
+        "Select QA test run",
+        options=[run.run_id for run in runs],
+        format_func=lambda run_id: run_labels.get(run_id, run_id),
+        key="qa_report_run_select",
+    )
+    try:
+        report = get_test_run_report(database, selected_run_id)
+    except (TypeError, ValueError, sqlite3.Error, OSError) as exc:
+        st.error(f"QA report unavailable: {exc}")
+        return
+
+    columns = st.columns(5)
+    columns[0].metric("QA run status", report.run.status.title())
+    columns[1].metric(
+        "QA tests passed",
+        f"{report.run.passed_count}/{report.run.test_count}",
+    )
+    columns[2].metric(
+        "Collected requests", f"{report.telemetry.request_count:,}"
+    )
+    columns[3].metric(
+        "QA avg response time",
+        (
+            "N/A"
+            if report.telemetry.average_response_time_ms is None
+            else f"{report.telemetry.average_response_time_ms:.2f} ms"
+        ),
+    )
+    columns[4].metric(
+        "QA request error rate",
+        f"{report.telemetry.error_rate * 100:.1f}%",
+    )
+
+    st.subheader("QA test-case results")
+    if report.results:
+        st.dataframe(
+            [
+                {
+                    "Test": result.test_name,
+                    "Status": result.status,
+                    "Duration (ms)": round(result.duration_ms, 2),
+                    "Error": result.error_message or "",
+                }
+                for result in report.results
+            ],
+            width="stretch",
+            hide_index=True,
+        )
+    else:
+        st.info("No test-case results are stored for this run.")
+
+    st.subheader("Anomaly and operational findings")
+    if report.patterns:
+        for finding in report.patterns:
+            message = (
+                f"[{finding.severity}] {finding.code}: {finding.summary} "
+                f"Evidence: {finding.evidence}"
+            )
+            if finding.severity == "high":
+                st.error(message)
+            elif finding.severity == "warning":
+                st.warning(message)
+            else:
+                st.info(message)
+    else:
+        st.success(
+            "No deterministic operational findings crossed configured "
+            "thresholds."
+        )
+
+    safe_run_id = _safe_filename_fragment(report.run.run_id)
+    download_columns = st.columns(2)
+    download_columns[0].download_button(
+        "Download Markdown report",
+        data=render_report_markdown(report),
+        file_name=f"sentinel_lens_report_{safe_run_id}.md",
+        mime="text/markdown",
+        key="qa_report_download_markdown",
+    )
+    download_columns[1].download_button(
+        "Download JSON report",
+        data=render_report_json(report),
+        file_name=f"sentinel_lens_report_{safe_run_id}.json",
+        mime="application/json",
+        key="qa_report_download_json",
+    )
+
+    with st.expander("Performance trends across recent runs"):
+        trends = get_performance_trends(database, limit=20)
+        if trends.points:
+            st.dataframe(
+                [
+                    {
+                        "Run": point.run_id,
+                        "Started": point.started_at,
+                        "Status": point.status,
+                        "Tests passed": f"{point.passed_count}/{point.test_count}",
+                        "Requests": point.request_count,
+                        "Avg ms": point.average_response_time_ms,
+                        "P95 ms": point.p95_response_time_ms,
+                        "Error rate": point.error_rate,
+                    }
+                    for point in trends.points
+                ],
+                width="stretch",
+                hide_index=True,
+            )
+        else:
+            st.info("No QA runs are available for trends.")
+
+    if st.button(
+        "Generate grounded report explanation (local Ollama)",
+        key="qa_report_generate_explanation",
+    ):
+        try:
+            explanation = generate_report_explanation(
+                database, selected_run_id
+            )
+        except OllamaError as exc:
+            st.error(f"Report explanation unavailable: {exc}")
+        else:
+            st.warning(
+                "Unverified local LLM-generated explanation. Observed report "
+                "metrics and findings above are computed deterministically and "
+                "are not changed by this text."
+            )
+            st.write(f"**Model:** `{explanation.model}`")
+            st.write(f"**Summary:** {explanation.summary}")
+            st.write("**Hypotheses to verify:**")
+            if explanation.hypotheses:
+                for item in explanation.hypotheses:
+                    st.write(f"- {item}")
+            else:
+                st.write("- None generated.")
+            st.write("**Recommendations:**")
+            if explanation.recommendations:
+                for item in explanation.recommendations:
+                    st.write(f"- {item}")
+            else:
+                st.write("- None generated.")
+
+
 def render_dashboard(db_path: str | Path | None = None) -> None:
     """Render the complete SentinelLens Streamlit dashboard."""
     st.set_page_config(page_title="SentinelLens", layout="wide")
@@ -621,24 +1249,40 @@ def render_dashboard(db_path: str | Path | None = None) -> None:
     render_telemetry_explorer(database)
     st.divider()
     render_csv_upload(database)
+    st.divider()
+    render_model_outputs(database)
+    st.divider()
+    render_qa_reports(database)
 
 
 __all__ = [
     "DEFAULT_PAGE_SIZE_INDEX",
     "ERROR_FILTER_OPTIONS",
+    "EVALUATION_CASES_PREVIEW_SIZE",
     "ISSUES_PREVIEW_LIMIT",
+    "MODEL_PREDICTIONS_PREVIEW_SIZE",
     "PAGE_SIZE_OPTIONS",
     "UploadErrorPresentation",
     "UploadReport",
     "build_dashboard_filters",
     "build_upload_error_presentation",
     "build_upload_report",
+    "confusion_matrix_rows",
+    "evaluation_mismatch_row",
+    "explanation_evidence_row",
     "format_average_response_time",
+    "format_evaluation_metric",
     "format_expected_columns",
     "format_row_issue",
+    "model_prediction_row",
+    "model_run_row",
     "render_csv_upload",
     "render_dashboard",
+    "render_model_evaluation",
+    "render_model_explanation",
+    "render_model_outputs",
     "render_overview",
+    "render_qa_reports",
     "render_telemetry_explorer",
     "telemetry_event_row",
 ]

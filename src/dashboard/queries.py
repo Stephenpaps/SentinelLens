@@ -13,7 +13,20 @@ from datetime import date, datetime, time, timezone
 from typing import Generic, TypeVar
 
 from src.data.generate import GroundTruthLabel, TelemetryEvent
-from src.data.storage import TelemetryDatabase, TelemetryOverview
+from src.data.storage import (
+    ModelPrediction,
+    StoredModelRun,
+    TelemetryDatabase,
+    TelemetryOverview,
+    TestRun,
+)
+from src.evaluation import EvaluationReport, evaluate_stored_model_run
+from src.qa.analysis import (
+    DEFAULT_TREND_LIMIT,
+    PerformanceTrendReport,
+    build_performance_trends,
+)
+from src.reports import TestRunReport, build_test_run_report
 
 T = TypeVar("T")
 
@@ -320,6 +333,90 @@ def query_evaluation_labels(
     )
 
 
+def query_model_runs(
+    database: TelemetryDatabase,
+    pagination: Pagination | None = None,
+) -> Page[StoredModelRun]:
+    """Return a paginated page of stored model runs, newest first."""
+    active_pagination = pagination if pagination is not None else Pagination()
+    runs = database.fetch_model_runs(
+        limit=active_pagination.page_size,
+        offset=active_pagination.offset,
+    )
+    return Page(
+        items=tuple(runs),
+        total=database.count_model_runs(),
+        pagination=active_pagination,
+    )
+
+
+def query_model_predictions(
+    database: TelemetryDatabase,
+    run_id: str,
+    pagination: Pagination | None = None,
+) -> Page[ModelPrediction]:
+    """Return a paginated page of stored predictions for one model run."""
+    active_pagination = pagination if pagination is not None else Pagination()
+    predictions, total = database.query_model_predictions(
+        run_id,
+        limit=active_pagination.page_size,
+        offset=active_pagination.offset,
+    )
+    return Page(
+        items=tuple(predictions),
+        total=total,
+        pagination=active_pagination,
+    )
+
+
+def query_model_evaluation(
+    database: TelemetryDatabase,
+    run_id: str,
+) -> EvaluationReport:
+    """Evaluate one stored model run against separate ground-truth labels."""
+    return evaluate_stored_model_run(database, run_id)
+
+
+def query_test_runs(
+    database: TelemetryDatabase,
+    pagination: Pagination | None = None,
+) -> Page[TestRun]:
+    """Return a paginated page of stored QA test runs, newest first."""
+    active_pagination = pagination if pagination is not None else Pagination()
+    runs = database.fetch_test_runs(
+        limit=active_pagination.page_size,
+        offset=active_pagination.offset,
+    )
+    return Page(
+        items=tuple(runs),
+        total=database.count_test_runs(),
+        pagination=active_pagination,
+    )
+
+
+def get_test_run_report(
+    database: TelemetryDatabase,
+    run_id: str,
+    *,
+    baseline_run_id: str | None = None,
+) -> TestRunReport:
+    """Build the deterministic QA report for one stored test run."""
+    return build_test_run_report(
+        database,
+        run_id,
+        baseline_run_id=baseline_run_id,
+    )
+
+
+def get_performance_trends(
+    database: TelemetryDatabase,
+    *,
+    limit: int = DEFAULT_TREND_LIMIT,
+) -> PerformanceTrendReport:
+    """Build chronological performance trends from stored QA test runs."""
+    return build_performance_trends(database, limit=limit)
+
+
 __all__ = [
     "DEFAULT_PAGE_SIZE",
     "MAX_PAGE_SIZE",
@@ -328,6 +425,12 @@ __all__ = [
     "TelemetryFilters",
     "build_telemetry_filters",
     "get_overview",
+    "get_performance_trends",
+    "get_test_run_report",
     "query_evaluation_labels",
+    "query_model_evaluation",
+    "query_model_predictions",
+    "query_model_runs",
     "query_telemetry_events",
+    "query_test_runs",
 ]

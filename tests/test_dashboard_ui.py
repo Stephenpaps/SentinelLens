@@ -14,14 +14,22 @@ from src.dashboard.ui import (
     build_dashboard_filters,
     build_upload_error_presentation,
     build_upload_report,
+    confusion_matrix_rows,
+    evaluation_mismatch_row,
+    explanation_evidence_row,
     format_average_response_time,
+    format_evaluation_metric,
     format_expected_columns,
     format_row_issue,
+    model_prediction_row,
+    model_run_row,
     telemetry_event_row,
 )
 from src.data.generate import (
     LABEL_COLUMNS,
     TELEMETRY_COLUMNS,
+    GroundTruthLabel,
+    TelemetryEvent,
     generate_dataset,
     write_dataset,
 )
@@ -34,8 +42,30 @@ from src.data.ingestion import (
 )
 from src.data.storage import (
     InsertSummary,
+    ModelPrediction,
+    ModelRunMetadata,
+    StoredModelRun,
     TelemetryDatabase,
     TelemetryOverview,
+)
+from src.evaluation import (
+    EvaluationMismatch,
+    evaluate_model_predictions,
+)
+from src.features.engineering import APPROVED_FEATURE_COLUMNS
+from src.llm import (
+    DEFAULT_EXPLANATION_ANOMALY_LIMIT,
+    DEFAULT_OLLAMA_MODEL,
+    AnomalyEvidence,
+    GroundedExplanation,
+    OllamaResponseError,
+    OllamaTimeoutError,
+    OllamaUnavailableError,
+    build_explanation_evidence,
+)
+from src.models import (
+    IsolationForestConfig,
+    run_isolation_forest_pipeline,
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -210,7 +240,11 @@ def test_dashboard_handles_empty_database(tmp_path: Path) -> None:
     assert metrics["Events with errors"] == "0"
     assert metrics["Evaluation label count"] == "0"
     assert metrics["Evaluation anomaly count"] == "0"
+    assert metrics["Stored model runs"] == "0"
+    assert metrics["Stored model predictions"] == "0"
+    assert metrics["Predicted anomalies (model)"] == "0"
     assert at.info[0].value == "No telemetry events match the current filters."
+    assert any(info.value == "No stored model runs yet." for info in at.info)
     assert len(at.dataframe) == 0
 
 
@@ -791,4 +825,672 @@ def test_app_entrypoint_starts() -> None:
     assert at.title[0].value == "SentinelLens"
     assert any(
         metric.label == "Total telemetry events" for metric in at.metric
+    )
+
+
+def test_model_row_helpers_contain_only_model_output_fields() -> None:
+    run = StoredModelRun(
+        run_id="run-1",
+        created_at="2026-01-01T00:00:00Z",
+        model_type="IsolationForest",
+        feature_names=APPROVED_FEATURE_COLUMNS,
+        n_estimators=10,
+        max_samples="auto",
+        contamination="auto",
+        random_state=7,
+        training_row_count=8,
+        prediction_count=2,
+        predicted_anomaly_count=1,
+    )
+    prediction = ModelPrediction(
+        event_id="EVT-1", predicted_anomaly=True, anomaly_score=0.75
+    )
+
+    assert model_run_row(run) == {
+        "run_id": "run-1",
+        "created_at": "2026-01-01T00:00:00Z",
+        "model_type": "IsolationForest",
+        "n_estimators": 10,
+        "max_samples": "auto",
+        "contamination": "auto",
+        "random_state": 7,
+        "training_row_count": 8,
+        "prediction_count": 2,
+        "predicted_anomaly_count": 1,
+    }
+    assert model_prediction_row(prediction) == {
+        "event_id": "EVT-1",
+        "predicted_anomaly": True,
+        "anomaly_score": 0.75,
+    }
+    assert "is_anomaly" not in model_prediction_row(prediction)
+    assert "anomaly_type" not in model_run_row(run)
+
+
+def test_dashboard_displays_stored_model_outputs_separately(
+    tmp_path: Path,
+) -> None:
+    events, labels = generate_dataset(
+        n_events=12, anomaly_rate=0.25, seed=909
+    )
+    db_path = tmp_path / "model-outputs.db"
+    database = TelemetryDatabase(db_path)
+    database.insert_events(events)
+    database.insert_labels(labels)
+    result = run_isolation_forest_pipeline(
+        database,
+        run_id="display-run",
+        config=IsolationForestConfig(n_estimators=5, random_state=7),
+        created_at="2026-01-01T00:00:00Z",
+    )
+
+    at = _run_ui(db_path)
+
+    assert not at.exception
+    metrics = _metrics(at)
+    assert metrics["Stored model runs"] == "1"
+    assert metrics["Stored model predictions"] == str(
+        result.stored_run.prediction_count
+    )
+    assert metrics["Predicted anomalies (model)"] == str(
+        result.stored_run.predicted_anomaly_count
+    )
+    assert metrics["Evaluation label count"] == "12"
+    assert metrics["Evaluation anomaly count"] == str(
+        sum(label.is_anomaly for label in labels)
+    )
+
+    dataframes = [dataframe.value for dataframe in at.dataframe]
+    runs_frame = next(
+        frame for frame in dataframes if "run_id" in frame.columns
+    )
+    predictions_frame = next(
+        frame for frame in dataframes if "predicted_anomaly" in frame.columns
+    )
+    assert runs_frame.to_dict("records") == [model_run_row(result.stored_run)]
+    assert list(predictions_frame.columns) == [
+        "event_id",
+        "predicted_anomaly",
+        "anomaly_score",
+    ]
+    assert "is_anomaly" not in predictions_frame.columns
+    assert "anomaly_type" not in predictions_frame.columns
+    assert len(predictions_frame) == result.stored_run.prediction_count
+    assert any(
+        selectbox.label == "Model run"
+        and selectbox.value == "display-run"
+        for selectbox in at.selectbox
+    )
+
+
+def test_dashboard_model_button_trains_and_stores_run(
+    tmp_path: Path,
+) -> None:
+    events, labels = generate_dataset(
+        n_events=12, anomaly_rate=0.25, seed=919
+    )
+    db_path = tmp_path / "model-button.db"
+    database = TelemetryDatabase(db_path)
+    database.insert_events(events)
+    database.insert_labels(labels)
+    at = _run_ui(db_path)
+    assert not at.exception
+
+    model_button = next(
+        button
+        for button in at.button
+        if button.label == "Train Isolation Forest and store predictions"
+    )
+    at = model_button.click().run()
+
+    assert not at.exception
+    assert any(
+        "Model run dashboard-" in message.value for message in at.success
+    )
+    stored_runs = TelemetryDatabase(db_path).fetch_model_runs()
+    assert len(stored_runs) == 1
+    assert stored_runs[0].run_id.startswith("dashboard-")
+    assert stored_runs[0].prediction_count == 12 - int(12 * 0.8)
+    metrics = _metrics(at)
+    assert metrics["Stored model runs"] == "1"
+    assert metrics["Stored model predictions"] == str(
+        stored_runs[0].prediction_count
+    )
+    predictions_frame = next(
+        dataframe.value
+        for dataframe in at.dataframe
+        if "predicted_anomaly" in dataframe.value.columns
+    )
+    assert len(predictions_frame) == stored_runs[0].prediction_count
+    assert TelemetryDatabase(db_path).count_labels() == 12
+
+
+def test_dashboard_disables_model_button_with_insufficient_events(
+    tmp_path: Path,
+) -> None:
+    events, _ = generate_dataset(n_events=2, anomaly_rate=0.5, seed=929)
+    db_path = tmp_path / "too-few-events.db"
+    TelemetryDatabase(db_path).insert_events(events)
+
+    at = _run_ui(db_path)
+
+    assert not at.exception
+    model_button = next(
+        button
+        for button in at.button
+        if button.label == "Train Isolation Forest and store predictions"
+    )
+    assert model_button.disabled is True
+    assert any(
+        "At least 3 stored telemetry events" in caption.value
+        for caption in at.caption
+    )
+    assert _metrics(at)["Stored model runs"] == "0"
+
+
+def _make_controlled_evaluation_database(
+    db_path: Path, *, include_labels: bool = True
+) -> TelemetryDatabase:
+    database = TelemetryDatabase(db_path)
+    events = [
+        TelemetryEvent(
+            event_id=f"EVT-{index}",
+            timestamp=f"2026-01-01T0{index}:00:00Z",
+            response_time_ms=float(index * 100),
+            error_count=index % 2,
+            request_volume=500 + index,
+            cpu_utilization_pct=40.0,
+            memory_utilization_pct=50.0,
+        )
+        for index in range(1, 5)
+    ]
+    database.insert_events(events)
+    if include_labels:
+        database.insert_labels(
+            [
+                GroundTruthLabel("EVT-1", 1, "latency_spike"),
+                GroundTruthLabel("EVT-2", 0, "none"),
+                GroundTruthLabel("EVT-3", 0, "none"),
+                GroundTruthLabel("EVT-4", 1, "error_burst"),
+            ]
+        )
+    database.insert_model_run(
+        ModelRunMetadata(
+            run_id="eval-run",
+            created_at="2026-01-01T00:00:00Z",
+            model_type="IsolationForest",
+            feature_names=APPROVED_FEATURE_COLUMNS,
+            n_estimators=10,
+            max_samples="auto",
+            contamination="auto",
+            random_state=7,
+            training_row_count=4,
+        ),
+        [
+            ModelPrediction("EVT-1", True, 0.9),
+            ModelPrediction("EVT-2", False, 0.1),
+            ModelPrediction("EVT-3", True, 0.8),
+            ModelPrediction("EVT-4", False, 0.2),
+        ],
+    )
+    return database
+
+
+def test_evaluation_dashboard_helpers_format_metrics_and_tables() -> None:
+    report = evaluate_model_predictions(
+        [
+            ModelPrediction("EVT-1", True, 0.9),
+            ModelPrediction("EVT-2", False, 0.1),
+            ModelPrediction("EVT-3", True, 0.8),
+            ModelPrediction("EVT-4", False, 0.2),
+        ],
+        [
+            GroundTruthLabel("EVT-1", 1, "latency_spike"),
+            GroundTruthLabel("EVT-2", 0, "none"),
+            GroundTruthLabel("EVT-3", 0, "none"),
+            GroundTruthLabel("EVT-4", 1, "error_burst"),
+        ],
+        run_id="eval-run",
+    )
+    empty_report = evaluate_model_predictions([], [])
+
+    assert format_evaluation_metric(0.5) == "0.5000"
+    assert format_evaluation_metric(1.0) == "1.0000"
+    assert format_evaluation_metric(None) == "N/A"
+    assert confusion_matrix_rows(report) == [
+        {
+            "prediction": "Predicted anomaly",
+            "actual_anomaly": 1,
+            "actual_normal": 1,
+        },
+        {
+            "prediction": "Predicted normal",
+            "actual_anomaly": 1,
+            "actual_normal": 1,
+        },
+    ]
+    assert confusion_matrix_rows(empty_report) == [
+        {
+            "prediction": "Predicted anomaly",
+            "actual_anomaly": 0,
+            "actual_normal": 0,
+        },
+        {
+            "prediction": "Predicted normal",
+            "actual_anomaly": 0,
+            "actual_normal": 0,
+        },
+    ]
+    mismatch = EvaluationMismatch(
+        "EVT-3", True, 0.8, False, "none"
+    )
+    assert evaluation_mismatch_row(mismatch) == {
+        "event_id": "EVT-3",
+        "anomaly_score": 0.8,
+        "actual_anomaly": False,
+        "anomaly_type": "none",
+    }
+    assert "predicted_anomaly" not in evaluation_mismatch_row(mismatch)
+
+
+def test_dashboard_reports_evaluation_metrics_confusion_matrix_and_errors(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "evaluation.db"
+    _make_controlled_evaluation_database(db_path)
+
+    at = _run_ui(db_path)
+
+    assert not at.exception
+    metrics = _metrics(at)
+    assert metrics["Precision"] == "0.5000"
+    assert metrics["Recall"] == "0.5000"
+    assert metrics["F1-score"] == "0.5000"
+    assert metrics["Evaluated predictions"] == "4"
+    assert any(
+        "False positives: 1" in caption.value
+        and "False negatives: 1" in caption.value
+        and "Predictions missing labels: 0" in caption.value
+        and "Stored labels for unpredicted events ignored: 0" in caption.value
+        for caption in at.caption
+    )
+
+    dataframes = [dataframe.value for dataframe in at.dataframe]
+    confusion_frame = next(
+        frame
+        for frame in dataframes
+        if list(frame.columns) == [
+            "prediction",
+            "actual_anomaly",
+            "actual_normal",
+        ]
+    )
+    assert confusion_frame.to_dict("records") == [
+        {
+            "prediction": "Predicted anomaly",
+            "actual_anomaly": 1,
+            "actual_normal": 1,
+        },
+        {
+            "prediction": "Predicted normal",
+            "actual_anomaly": 1,
+            "actual_normal": 1,
+        },
+    ]
+
+    mismatch_frames = [
+        frame
+        for frame in dataframes
+        if list(frame.columns)
+        == ["event_id", "anomaly_score", "actual_anomaly", "anomaly_type"]
+    ]
+    assert len(mismatch_frames) == 2
+    mismatch_rows = [
+        row
+        for frame in mismatch_frames
+        for row in frame.to_dict("records")
+    ]
+    assert {
+        "event_id": "EVT-3",
+        "anomaly_score": 0.8,
+        "actual_anomaly": False,
+        "anomaly_type": "none",
+    } in mismatch_rows
+    assert {
+        "event_id": "EVT-4",
+        "anomaly_score": 0.2,
+        "actual_anomaly": True,
+        "anomaly_type": "error_burst",
+    } in mismatch_rows
+    assert not any(
+        caption.value.startswith("No false positives.")
+        or caption.value.startswith("No false negatives.")
+        for caption in at.caption
+    )
+
+
+def test_dashboard_evaluation_without_labels_shows_undefined_state(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "evaluation-no-labels.db"
+    _make_controlled_evaluation_database(db_path, include_labels=False)
+
+    at = _run_ui(db_path)
+
+    assert not at.exception
+    metrics = _metrics(at)
+    assert "Precision" not in metrics
+    assert "Recall" not in metrics
+    assert "F1-score" not in metrics
+    assert any(
+        info.value
+        == "No stored ground-truth labels match this model run's predictions "
+        "yet."
+        for info in at.info
+    )
+    assert any(
+        "Predictions missing labels: 4" in caption.value
+        for caption in at.caption
+    )
+
+
+def test_explanation_evidence_row_contains_only_observed_evidence() -> None:
+    anomaly = AnomalyEvidence(
+        event_id="EVT-9",
+        timestamp="2026-01-01T00:09:00Z",
+        anomaly_score=0.91,
+        response_time_ms=850.0,
+        error_count=4,
+        request_volume=700,
+        cpu_utilization_pct=82.0,
+        memory_utilization_pct=71.0,
+    )
+
+    row = explanation_evidence_row(1, anomaly)
+
+    assert row == {
+        "evidence_rank": 1,
+        "event_id": "EVT-9",
+        "timestamp": "2026-01-01T00:09:00Z",
+        "anomaly_score": 0.91,
+        "response_time_ms": 850.0,
+        "error_count": 4,
+        "request_volume": 700,
+        "cpu_utilization_pct": 82.0,
+        "memory_utilization_pct": 71.0,
+    }
+    assert "is_anomaly" not in row
+    assert "anomaly_type" not in row
+    with pytest.raises(ValueError, match="rank"):
+        explanation_evidence_row(0, anomaly)
+    with pytest.raises(ValueError, match="rank"):
+        explanation_evidence_row(True, anomaly)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="AnomalyEvidence"):
+        explanation_evidence_row(1, object())  # type: ignore[arg-type]
+
+
+def test_dashboard_generates_grounded_explanation_with_stubbed_ollama(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = tmp_path / "explain.db"
+    database = _make_controlled_evaluation_database(db_path)
+    captured: dict[str, object] = {}
+
+    def fake_explain(
+        db: TelemetryDatabase,
+        run_id: str,
+        *,
+        client: object = None,
+        max_anomalies: int = DEFAULT_EXPLANATION_ANOMALY_LIMIT,
+    ) -> GroundedExplanation:
+        captured["run_id"] = run_id
+        captured["client_model"] = getattr(client, "model", None)
+        captured["max_anomalies"] = max_anomalies
+        evidence = build_explanation_evidence(
+            db, run_id, max_anomalies=max_anomalies
+        )
+        return GroundedExplanation(
+            run_id=run_id,
+            model=getattr(client, "model", "local-model"),
+            summary="EVT-1 has the highest stored anomaly score.",
+            hypotheses=("Possible latency spike in synthetic EVT-1.",),
+            recommendations=("Inspect EVT-1 stored telemetry values.",),
+            evidence=evidence,
+        )
+
+    monkeypatch.setattr(
+        "src.dashboard.ui.explain_stored_run", fake_explain
+    )
+    predictions_before = database.fetch_model_predictions("eval-run")
+
+    at = _run_ui(db_path)
+
+    assert not at.exception
+    model_input = next(
+        item
+        for item in at.text_input
+        if item.key == "ollama_model_name"
+    )
+    assert model_input.value == DEFAULT_OLLAMA_MODEL
+    explain_button = next(
+        button
+        for button in at.button
+        if button.label == "Generate grounded explanation"
+    )
+    assert explain_button.disabled is False
+    assert any(
+        caption.value
+        == "Generates an unverified explanation from stored telemetry and "
+        "model outputs using local Ollama at http://127.0.0.1:11434. The "
+        "model never generates, changes, or overrides anomaly predictions "
+        "or scores."
+        for caption in at.caption
+    )
+    assert captured == {}
+
+    at = explain_button.click().run()
+
+    assert not at.exception
+    assert captured == {
+        "run_id": "eval-run",
+        "client_model": DEFAULT_OLLAMA_MODEL,
+        "max_anomalies": DEFAULT_EXPLANATION_ANOMALY_LIMIT,
+    }
+    evidence_frame = next(
+        frame.value
+        for frame in at.dataframe
+        if list(frame.value.columns)
+        == [
+            "evidence_rank",
+            "event_id",
+            "timestamp",
+            "anomaly_score",
+            "response_time_ms",
+            "error_count",
+            "request_volume",
+            "cpu_utilization_pct",
+            "memory_utilization_pct",
+        ]
+    )
+    assert evidence_frame.to_dict("records") == [
+        explanation_evidence_row(rank, anomaly)
+        for rank, anomaly in enumerate(
+            build_explanation_evidence(
+                database,
+                "eval-run",
+                max_anomalies=DEFAULT_EXPLANATION_ANOMALY_LIMIT,
+            ).anomalies,
+            start=1,
+        )
+    ]
+    assert any(
+        "unverified" in caption.value
+        and "does not change stored predictions or anomaly scores" in caption.value
+        for caption in at.caption
+    )
+    assert any(
+        "EVT-1 has the highest stored anomaly score." in item.value
+        for item in at.markdown
+    )
+    assert any(
+        "Possible latency spike in synthetic EVT-1." in item.value
+        for item in at.markdown
+    )
+    assert any(
+        "Inspect EVT-1 stored telemetry values." in item.value
+        for item in at.markdown
+    )
+    assert not any(
+        "latency_spike" in item.value or "error_burst" in item.value
+        for item in at.markdown
+    )
+    assert database.fetch_model_predictions("eval-run") == predictions_before
+    assert database.count_model_runs() == 1
+    assert database.count_labels() == 4
+
+
+def test_dashboard_explanation_handles_no_anomalies_and_blank_model(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "no-anomaly-explain.db"
+    database = TelemetryDatabase(db_path)
+    database.insert_events(
+        [
+            TelemetryEvent(
+                "EVT-1",
+                "2026-01-01T00:01:00Z",
+                100.0,
+                0,
+                400,
+                20.0,
+                30.0,
+            ),
+            TelemetryEvent(
+                "EVT-2",
+                "2026-01-01T00:02:00Z",
+                200.0,
+                1,
+                500,
+                30.0,
+                40.0,
+            ),
+        ]
+    )
+    database.insert_model_run(
+        ModelRunMetadata(
+            run_id="calm-run",
+            created_at="2026-01-01T00:00:00Z",
+            model_type="IsolationForest",
+            feature_names=APPROVED_FEATURE_COLUMNS,
+            n_estimators=5,
+            max_samples="auto",
+            contamination="auto",
+            random_state=7,
+            training_row_count=1,
+        ),
+        [
+            ModelPrediction("EVT-1", False, 0.2),
+            ModelPrediction("EVT-2", False, 0.1),
+        ],
+    )
+
+    at = _run_ui(db_path)
+
+    assert not at.exception
+    assert any(
+        info.value
+        == "This model run has no model-predicted anomalies to explain."
+        for info in at.info
+    )
+    assert not any(
+        button.label == "Generate grounded explanation"
+        for button in at.button
+    )
+    assert not any(
+        item.key == "ollama_model_name" for item in at.text_input
+    )
+
+    other_path = tmp_path / "blank-model-explain.db"
+    _make_controlled_evaluation_database(other_path)
+    at = _run_ui(other_path)
+    assert not at.exception
+
+    model_input = next(
+        item
+        for item in at.text_input
+        if item.key == "ollama_model_name"
+    )
+    at = model_input.set_value("   ").run()
+
+    assert not at.exception
+    explain_button = next(
+        button
+        for button in at.button
+        if button.label == "Generate grounded explanation"
+    )
+    assert explain_button.disabled is True
+    assert any(
+        caption.value
+        == "Enter a local Ollama model name to generate an explanation."
+        for caption in at.caption
+    )
+
+
+@pytest.mark.parametrize(
+    ("error_factory", "expected_kind", "expected_message"),
+    [
+        (
+            lambda: OllamaTimeoutError("timed out after 300 seconds"),
+            "warning",
+            "AI explanation timed out: timed out after 300 seconds",
+        ),
+        (
+            lambda: OllamaUnavailableError("connection refused"),
+            "warning",
+            "AI explanation unavailable: connection refused",
+        ),
+        (
+            lambda: OllamaResponseError("HTTP 404: model not found"),
+            "error",
+            "AI explanation failed: HTTP 404: model not found",
+        ),
+        (
+            lambda: ValueError("unexpected failure"),
+            "error",
+            "AI explanation failed: unexpected failure",
+        ),
+    ],
+)
+def test_dashboard_explanation_surfaces_ollama_failures_gracefully(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error_factory: object,
+    expected_kind: str,
+    expected_message: str,
+) -> None:
+    db_path = tmp_path / "explain-error.db"
+    _make_controlled_evaluation_database(db_path)
+
+    def failing_explain(*args: object, **kwargs: object) -> GroundedExplanation:
+        raise error_factory()  # type: ignore[operator]
+
+    monkeypatch.setattr(
+        "src.dashboard.ui.explain_stored_run", failing_explain
+    )
+    at = _run_ui(db_path)
+    assert not at.exception
+
+    explain_button = next(
+        button
+        for button in at.button
+        if button.label == "Generate grounded explanation"
+    )
+    at = explain_button.click().run()
+
+    assert not at.exception
+    messages = getattr(at, expected_kind)
+    assert any(message.value == expected_message for message in messages)
+    assert not any(
+        item.value == "EVT-1 has the highest stored anomaly score."
+        for item in at.markdown
     )
