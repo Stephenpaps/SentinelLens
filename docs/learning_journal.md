@@ -1405,3 +1405,306 @@ Verified results (2026-12-24):
 - Changes were committed and pushed to `origin/main` on 2026-12-24 following
   explicit user approval after 543 tests passed and the Streamlit dashboard
   opened at `http://127.0.0.1:8501` with HTTP 200 and no page/console errors.
+
+## Milestones 10-12: Canonical CSV export, telemetry time series, and evaluation-label explorer (2026-12-27)
+
+### Starting point and scope
+
+The project started this session at HEAD `ef28951` with a clean working tree
+and **543 passed** tests. Milestones 0-9 were complete, so the next steps were
+derived only from documented gaps in the handover/status, avoiding duplicate
+milestone work:
+
+- **Milestone 10 — Canonical CSV export:** architecture docs said CSV
+  import/export was supported, but no export existed.
+- **Milestone 11 — Telemetry time-series analytics:** known dashboard
+  limitation stated there were no time-series charts.
+- **Milestone 12 — Evaluation-label explorer:** known dashboard limitation
+  stated there was no browsable evaluation-label table.
+
+No new dependencies were added. All work uses the existing standard library,
+Streamlit, and established project boundaries.
+
+### Milestone 10 — Canonical CSV export
+
+Problem: stored telemetry and labels could be imported from CSV but not
+exported, making backup/interchange and round-trip verification impossible.
+
+Approach:
+
+- Added `src/data/export.py`:
+  - `render_telemetry_csv(events)` and `render_labels_csv(labels)` validate
+    record types and use `csv.DictWriter` with exact canonical
+    `TELEMETRY_COLUMNS` and `LABEL_COLUMNS` headers.
+  - `export_telemetry_csv(database, path)` and `export_labels_csv(database,
+    path)` read stored rows in deterministic order via `fetch_events()`/
+    `fetch_labels()` and return exported counts.
+  - `build_telemetry_csv_export(database)` and `build_labels_csv_export(database)`
+    return read-only CSV text for dashboard download buttons.
+  - `_write_text_atomically(path, text)` creates parent directories, rejects
+    directory targets, writes UTF-8 to a temporary file in the target
+    directory, then calls `os.replace`; any failure cleans up the temporary
+    file.
+  - `python -m src.data.export` CLI (`build_parser()`, `main()`) supports
+    `--db`, `--telemetry-out`, and `--labels-out`; at least one output is
+    required, and missing or directory database paths are rejected without
+    creating a database.
+- Added `render_data_export(database)` to `src/dashboard/ui.py` after the CSV
+  upload section, with separate download buttons and a caption explaining
+  canonical headers and metadata exclusion. Empty databases show captions
+  instead of disabled buttons.
+- Boundary preserved: telemetry export embeds no evaluation-label fields and
+  no collected request metadata (`endpoint`, `http_method`, `response_status`,
+  `test_run_id`); labels export is a separate file with only label columns.
+  SQLite is read-only during export.
+
+Data flow:
+
+```text
+SQLite telemetry_events ──► fetch_events() ──► render_telemetry_csv()
+                                                     │
+                                              temp file + os.replace
+                                                     ▼
+                                    canonical telemetry CSV (CLI/download)
+SQLite evaluation_labels ──► fetch_labels() ──► render_labels_csv() ──► labels CSV
+```
+
+### Milestone 11 — Telemetry time-series analytics
+
+Problem: the dashboard could page/filter raw events but could not show trends
+over time.
+
+Approach:
+
+- Added to `src/dashboard/queries.py`:
+  - `TELEMETRY_SERIES_INTERVALS = ("hour", "day")` and default `"day"`.
+  - Immutable `TelemetrySeriesPoint` containing `bucket_start`, `event_count`,
+    `average_response_time_ms`, `total_error_count`, `events_with_errors`,
+    and `total_request_volume`; validates canonical whole-hour UTC timestamp,
+    non-negative counts, `events_with_errors <= event_count`,
+    `total_error_count >= events_with_errors`, and finite positive average.
+  - `build_telemetry_timeseries(database, filters=None, *, interval="day")`
+    reuses `TelemetryFilters` through `database.query_events(...)`, buckets in
+    UTC hour or UTC day starts, aggregates only telemetry, and returns points
+    ordered oldest to newest with rounded 4-decimal average response time.
+    Empty matches return `()`; unpopulated buckets are not created.
+  - Analytics queries never read or join evaluation labels.
+- Added `telemetry_series_chart_rows()` and
+  `render_telemetry_timeseries()` in `src/dashboard/ui.py`, rendered inside
+  the telemetry explorer after the existing empty-state guard. The UI adds a
+  "Time-series interval" selectbox (Day/Hour), a bucket-count caption, and
+  three existing Streamlit `st.line_chart` charts: average response time (ms),
+  total error count, and total request volume. No new chart dependency was
+  needed.
+
+### Milestone 12 — Evaluation-label explorer
+
+Problem: evaluation labels were available only as counts, upload diagnostics,
+and the selected-run evaluation report; there was no browsable label table.
+
+Approach:
+
+- `TelemetryDatabase.query_labels()` in `src/data/storage.py` now accepts
+  optional `event_id_contains`, `is_anomaly`, and `anomaly_type` filters with
+  existing `limit`/`offset`. Inputs are validated and stripped, blanks become
+  `None`, `is_anomaly` must be bool or `None`, LIKE wildcards in
+  `event_id_contains` are escaped, and all values are bound parameters. Labels
+  are read only from `evaluation_labels` and never joined to telemetry.
+- Added `LabelFilters`, `build_label_filters()`, and optional `filters=` on
+  `query_evaluation_labels()` in `src/dashboard/queries.py`.
+- Added `render_label_explorer()` and `evaluation_label_row()` in
+  `src/dashboard/ui.py`, rendered between telemetry and CSV upload:
+  - event-ID substring input, exact anomaly-type input, status selectbox
+    (All labels/Anomalies only/Normal only), page-size selectbox (10/25/50/
+    100, default 50), and pagination keyed `label_page`/`label_page_size`.
+  - Separate label-only table showing `event_id`, `is_anomaly`, and
+    `anomaly_type`; empty state shows "No evaluation labels match the current
+    filters."; stale page numbers clamp when filters shrink results.
+- Adjusted the existing QA dashboard privacy test in `tests/test_qa_reports.py`
+  because labels are now intentionally shown in the label explorer. The test
+  still forbids label values in markdown/warnings/errors/info and all
+  telemetry/QA tables, and now verifies the value appears only in the label
+  table.
+
+### Tests and verification
+
+New tests (27 total; 570 total suite):
+
+- `tests/test_data_export.py` (9): canonical empty headers, wrong record type
+  errors, full round-trip via ingestion and fresh-database import, metadata/
+  label exclusion, directory rejection and no temp leftovers, overwrite,
+  type validation, CLI outputs/errors, and dashboard download controls.
+- `tests/test_dashboard_analytics.py` (10): daily/hourly aggregate values and
+  ordering, filter reuse (error status, UTC dates, escaped `%`/`_`, response
+  bounds), label-query prohibition, empty results and validation, immutability,
+  point validation (including whole-hour enforcement), chart-row helper, and
+  AppTest interval switch/filter behavior with chart-element checks.
+- `tests/test_label_explorer.py` (5): label-only row helper, dashboard
+  filtering/pagination/table separation, page sizes, normal filter/empty state,
+  and read-only filtered query helper.
+- Additive tests in `tests/test_storage.py` (1) and
+  `tests/test_dashboard_queries.py` (2).
+
+Focused and full runs (2026-12-27):
+
+```bash
+.venv/bin/python -m pytest -q tests/test_data_export.py tests/test_dashboard_ui.py tests/test_importer.py tests/test_stream_upload.py
+# 59 passed
+.venv/bin/python -m pytest -q tests/test_dashboard_analytics.py tests/test_dashboard_ui.py tests/test_dashboard_queries.py
+# 68 passed
+.venv/bin/python -m pytest -q tests/test_label_explorer.py tests/test_dashboard_queries.py tests/test_storage.py
+# 66 passed
+.venv/bin/python -m pytest -q
+# 570 passed
+```
+
+Smoke tests used `/tmp/opencode/m10-smoke` and a copy of the local database:
+
+- CLI exported 5,000 telemetry and 5,000 evaluation-label rows with exact
+  canonical headers.
+- Re-importing both exported files into a fresh database inserted all 5,000
+  telemetry events and 5,000 labels, and `fetch_events()`/`fetch_labels()`
+  matched the source exactly.
+- Hourly analytics produced 417 buckets; daily analytics produced 18 buckets;
+  both covered all 5,000 events.
+- Streamlit `AppTest` against the copied database rendered with 0 exceptions,
+  2 tables, and 2 download buttons.
+- Original `data/sentinel_lens.db` remained untouched (`sha256
+  5051af3abe4d5b415663a4a1a47225791ae7237c5fa9fef7dd9bfb1c875ff994`, 5,000
+  events/5,000 labels/0 model runs/0 predictions).
+
+### Decisions and learned concepts
+
+- Canonical export should reuse the exact ingestion schema rather than invent
+  a new interchange format; separating telemetry and labels preserves the
+  project's evaluation-label boundary, and excluding collected request metadata
+  keeps canonical exports import-compatible.
+- Atomic writes (same-directory temp file + `os.replace`) avoid partial CSV
+  files and make overwrite behavior predictable; byte-exact tests must account
+  for `csv` module `\r\n` line endings versus `Path.read_text()` newline
+  translation.
+- Time buckets need explicit canonical UTC formatting and whole-hour validation
+  so chart labels and tests are deterministic; filtering raw events first and
+  aggregating in Python reuses existing validated filter/query logic.
+- Evaluation labels stay isolated: label queries and the label explorer never
+  join telemetry, and label filtering is parameterized with escaped LIKE
+  wildcards.
+- Adding a legitimate new UI surface can require narrowing an older privacy
+  test's scope; preserve the original security intent (labels only in the
+  designated evaluation-label table) rather than simply deleting the test.
+
+Milestones 10-12 changes were **committed and pushed to `origin/main`** on
+2026-12-27 following explicit user approval, together with Milestone 13 Task
+13.1 and a README rewrite into a shorter plain-language guide for
+non-technical readers.
+
+## Milestone 13 Task 13.1: Configurable dashboard model-run controls (2026-12-27)
+
+### Problem and milestone breakdown
+
+After Milestones 10-12, the documented dashboard limitation said the model
+section's run button used only the default Isolation Forest configuration and
+an 80/20 split. That made it impossible to test different tree counts, random
+seeds, or chronological split sizes from the UI even though the underlying
+pipeline already accepted `IsolationForestConfig` and `train_fraction`.
+
+The next milestone is **Milestone 13 — Configurable and Reproducible Model
+Runs**:
+
+- **Task 13.1 — Dashboard model-run configuration controls** (complete
+  locally, uncommitted): let the user configure the next run safely from the
+  dashboard, persist the chosen configuration in run metadata, and keep stored
+  runs immutable.
+- **Task 13.2 — Model-run CLI** (pending): expose the same label-free pipeline
+  offline with validated configuration flags, an existing-database
+  requirement, and a stored-run summary.
+
+### Approach
+
+- Added three bounded `st.number_input` controls to `render_model_outputs()`
+  in `src/dashboard/ui.py`:
+  - trees: `1`-`500`, default `100`, step `1`, key `model_n_estimators`;
+  - random state: `0`-`2**32 - 1`, default `42`, step `1`, key
+    `model_random_state`;
+  - chronological training split fraction: `0.50`-`0.95`, default `0.80`, step
+    `0.05`, displayed with two decimals, key `model_train_fraction`.
+- On click, the UI builds
+  `IsolationForestConfig(n_estimators=..., random_state=...)` and passes it
+  with `train_fraction` to the existing `run_isolation_forest_pipeline()`. The
+  pipeline still reads only telemetry, splits chronologically, trains, predicts
+  on the held-out partition, and stores the run and predictions transactionally.
+- Kept `max_samples="auto"` and `contamination="auto"` fixed. A caption states
+  that configuration applies only to the next new run, stored runs remain
+  immutable, and those two settings stay fixed so they are not tuned using
+  evaluation labels.
+- No schema, pipeline, or label-storage changes were needed: the existing
+  `model_runs` table already recorded `n_estimators`, `random_state`,
+  `training_row_count`, and `prediction_count`.
+
+Data flow:
+
+```text
+dashboard number inputs
+        │  (next run only)
+        ▼
+IsolationForestConfig + train_fraction
+        │
+        ▼
+run_isolation_forest_pipeline()
+        ├── reads stored telemetry only (never labels)
+        ├── chronological split -> train -> held-out predictions
+        └── insert_model_run() with metadata + predictions
+```
+
+### Tests and verification
+
+Added `tests/test_model_run_controls.py` (3 tests) using Streamlit `AppTest`
+and isolated `tmp_path` databases:
+
+- default controls produce the previous behavior (100 trees, random state 42,
+  auto settings, 80/20 split) and note the fixed settings in a caption;
+- custom values (7 trees, random state 13, 0.60 split) are stored in run
+  metadata and shown in the runs table, with the expected held-out prediction
+  count and unchanged events/labels;
+- changing controls after a run affects only the second run, leaving the first
+  stored run unchanged.
+
+Commands and results (2026-12-27):
+
+```bash
+.venv/bin/python -m pytest -q tests/test_model_run_controls.py tests/test_dashboard_ui.py tests/test_qa_reports.py
+# 59 passed
+.venv/bin/python -m pytest -q
+# 573 passed
+git diff --check
+# clean
+```
+
+A copy smoke under `/tmp/opencode/m13-smoke` ran `AppTest` against a
+5,000-event copy of the local database with 11 trees, random state 7, and a
+0.75 split: the stored run recorded those settings with 3,750 training rows
+and 1,250 predictions, kept `max_samples`/`contamination` at `auto`, and left
+the copy's 5,000 events and labels intact.
+
+No new dependencies were added; all controls use existing Streamlit
+components. The local `data/sentinel_lens.db` was not modified (SHA-256 still
+`5051af3abe4d5b415663a4a1a47225791ae7237c5fa9fef7dd9bfb1c875ff994`).
+
+### Decisions and learned concepts
+
+- Configuration limits belong at the UI boundary: the pipeline accepts general
+  valid values, while the dashboard offers practical bounds for local runs.
+  `max_samples` and `contamination` are intentionally not exposed because
+  choosing them from evaluation results would introduce label-guided tuning.
+- Passing an explicit config object keeps training reproducibility explicit and
+  lets stored run metadata record exactly what was requested.
+- Stored runs are append-only from the UI's perspective; changing controls
+  affects only the next run, which also makes default-versus-custom behavior
+  easy to compare later.
+- `AppTest` can verify both the rendered control defaults and the actual
+  database side effects, so UI wiring, pipeline integration, and label
+  isolation are tested together.
+
+Milestone 13 Task 13.1 was **committed and pushed to `origin/main`** on
+2026-12-27 following explicit user approval, together with Milestones 10-12
+and a plain-language README rewrite. Task 13.2 is next.

@@ -14,6 +14,7 @@ from __future__ import annotations
 import csv
 import io
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -24,10 +25,14 @@ from src.dashboard.queries import (
     MAX_PAGE_SIZE,
     Pagination,
     TelemetryFilters,
+    TelemetrySeriesPoint,
+    build_label_filters,
     build_telemetry_filters,
+    build_telemetry_timeseries,
     get_overview,
     get_performance_trends,
     get_test_run_report,
+    query_evaluation_labels,
     query_model_evaluation,
     query_model_predictions,
     query_model_runs,
@@ -36,7 +41,14 @@ from src.dashboard.queries import (
 from src.data.generate import (
     LABEL_COLUMNS,
     TELEMETRY_COLUMNS,
+    GroundTruthLabel,
     TelemetryEvent,
+)
+from src.data.export import (
+    LABELS_EXPORT_FILENAME,
+    TELEMETRY_EXPORT_FILENAME,
+    build_labels_csv_export,
+    build_telemetry_csv_export,
 )
 from src.data.importer import ImportSummary, import_csv_streams
 from src.data.ingestion import CsvImportError, CsvSchemaError, RowIssue
@@ -65,13 +77,21 @@ from src.reports import (
     render_report_json,
     render_report_markdown,
 )
-from src.models import run_isolation_forest_pipeline
+from src.models import IsolationForestConfig, run_isolation_forest_pipeline
 
 ERROR_FILTER_OPTIONS = ("All events", "With errors", "Without errors")
 _ERROR_FILTER_VALUES: dict[str, bool | None] = {
     "All events": None,
     "With errors": True,
     "Without errors": False,
+}
+TELEMETRY_SERIES_INTERVAL_OPTIONS = ("Day", "Hour")
+_TELEMETRY_SERIES_INTERVAL_VALUES = {"Day": "day", "Hour": "hour"}
+LABEL_STATUS_OPTIONS = ("All labels", "Anomalies only", "Normal only")
+_LABEL_STATUS_VALUES: dict[str, bool | None] = {
+    "All labels": None,
+    "Anomalies only": True,
+    "Normal only": False,
 }
 PAGE_SIZE_OPTIONS = (10, 25, 50, 100)
 DEFAULT_PAGE_SIZE_INDEX = 2
@@ -142,6 +162,38 @@ def telemetry_event_row(event: TelemetryEvent) -> dict[str, object]:
         "cpu_utilization_pct": event.cpu_utilization_pct,
         "memory_utilization_pct": event.memory_utilization_pct,
     }
+
+
+def evaluation_label_row(label: GroundTruthLabel) -> dict[str, object]:
+    """Return a table row containing evaluation-label fields only."""
+    return {
+        "event_id": label.event_id,
+        "is_anomaly": label.is_anomaly,
+        "anomaly_type": label.anomaly_type,
+    }
+
+
+def telemetry_series_chart_rows(
+    points: Sequence[TelemetrySeriesPoint],
+) -> list[dict[str, object]]:
+    """Return chart-ready rows for deterministic telemetry time-series points."""
+    rows: list[dict[str, object]] = []
+    for index, point in enumerate(points):
+        if not isinstance(point, TelemetrySeriesPoint):
+            raise TypeError(
+                f"points[{index}] must be a TelemetrySeriesPoint"
+            )
+        rows.append(
+            {
+                "bucket_start": point.bucket_start,
+                "event_count": point.event_count,
+                "average_response_time_ms": point.average_response_time_ms,
+                "total_error_count": point.total_error_count,
+                "events_with_errors": point.events_with_errors,
+                "total_request_volume": point.total_request_volume,
+            }
+        )
+    return rows
 
 
 def model_run_row(run: StoredModelRun) -> dict[str, object]:
@@ -496,8 +548,48 @@ def render_overview(database: TelemetryDatabase) -> None:
     )
 
 
+def render_telemetry_timeseries(
+    database: TelemetryDatabase,
+    filters: TelemetryFilters,
+) -> None:
+    """Render filtered telemetry aggregates as simple line charts."""
+    st.markdown("**Telemetry time series (current filters)**")
+    interval_label = st.selectbox(
+        "Time-series interval",
+        TELEMETRY_SERIES_INTERVAL_OPTIONS,
+        index=0,
+        key="telemetry_series_interval",
+    )
+    interval = _TELEMETRY_SERIES_INTERVAL_VALUES.get(interval_label, "day")
+    try:
+        points = build_telemetry_timeseries(
+            database, filters, interval=interval
+        )
+    except (TypeError, ValueError) as exc:
+        st.error(f"Telemetry time series unavailable: {exc}")
+        return
+    if not points:
+        st.info(
+            "No telemetry events match the current filters for time-series "
+            "display."
+        )
+        return
+
+    rows = telemetry_series_chart_rows(points)
+    st.caption(
+        f"{len(points):,} {interval} bucket(s) built from stored telemetry "
+        "events only; evaluation labels are not included."
+    )
+    st.caption("Average response time (ms) per bucket")
+    st.line_chart(rows, x="bucket_start", y="average_response_time_ms")
+    st.caption("Total error count per bucket")
+    st.line_chart(rows, x="bucket_start", y="total_error_count")
+    st.caption("Total request volume per bucket")
+    st.line_chart(rows, x="bucket_start", y="total_request_volume")
+
+
 def render_telemetry_explorer(database: TelemetryDatabase) -> None:
-    """Render filters, pagination, and the telemetry-only event table."""
+    """Render filters, charts, pagination, and the telemetry-only table."""
     st.subheader("Telemetry explorer")
 
     event_id = st.text_input(
@@ -572,6 +664,8 @@ def render_telemetry_explorer(database: TelemetryDatabase) -> None:
         st.info("No telemetry events match the current filters.")
         return
 
+    render_telemetry_timeseries(database, filters)
+
     total_pages = first_page.total_pages
     page_key = "telemetry_page"
     requested_page = st.session_state.get(page_key, 1)
@@ -607,6 +701,130 @@ def render_telemetry_explorer(database: TelemetryDatabase) -> None:
 
     rows = [telemetry_event_row(event) for event in page.items]
     st.dataframe(rows, width="stretch", hide_index=True)
+
+
+def render_label_explorer(database: TelemetryDatabase) -> None:
+    """Render filters, pagination, and evaluation-label-only table."""
+    st.subheader("Evaluation labels (ground truth, evaluation only)")
+    st.caption(
+        "Evaluation labels are stored separately from telemetry and are never "
+        "joined to telemetry rows or used as model inputs."
+    )
+    filter_columns = st.columns(2)
+    event_id = filter_columns[0].text_input(
+        "Label event ID contains",
+        key="label_filter_event_id",
+        placeholder="e.g. EVT-000042",
+    )
+    anomaly_type = filter_columns[1].text_input(
+        "Anomaly type equals",
+        key="label_filter_anomaly_type",
+        placeholder="e.g. latency_spike (blank for all)",
+    )
+    control_columns = st.columns(2)
+    status_filter = control_columns[0].selectbox(
+        "Label status",
+        LABEL_STATUS_OPTIONS,
+        index=0,
+        key="label_filter_status",
+    )
+    page_size = control_columns[1].selectbox(
+        "Labels per page",
+        PAGE_SIZE_OPTIONS,
+        index=DEFAULT_PAGE_SIZE_INDEX,
+        key="label_page_size",
+    )
+
+    try:
+        filters = build_label_filters(
+            event_id_contains=event_id,
+            is_anomaly=_LABEL_STATUS_VALUES[status_filter],
+            anomaly_type=anomaly_type,
+        )
+    except ValueError as exc:
+        st.error(f"Invalid evaluation-label filters: {exc}")
+        return
+
+    first_page = query_evaluation_labels(
+        database,
+        Pagination(page=1, page_size=page_size),
+        filters=filters,
+    )
+    if first_page.total == 0:
+        st.info("No evaluation labels match the current filters.")
+        return
+
+    total_pages = first_page.total_pages
+    page_key = "label_page"
+    requested_page = st.session_state.get(page_key, 1)
+    if isinstance(requested_page, bool) or not isinstance(requested_page, int):
+        requested_page = 1
+    requested_page = max(1, min(requested_page, total_pages))
+    if st.session_state.get(page_key) != requested_page:
+        st.session_state[page_key] = requested_page
+
+    selected_page = st.selectbox(
+        "Label page",
+        options=tuple(range(1, total_pages + 1)),
+        index=requested_page - 1,
+        format_func=lambda page: f"Page {page} of {total_pages}",
+        key=page_key,
+    )
+    page = (
+        first_page
+        if selected_page == 1
+        else query_evaluation_labels(
+            database,
+            Pagination(page=selected_page, page_size=page_size),
+            filters=filters,
+        )
+    )
+    first_index = (page.page - 1) * page.page_size + 1
+    last_index = first_index + len(page.items) - 1
+    st.caption(
+        f"Showing {first_index:,}-{last_index:,} of {page.total:,} evaluation "
+        f"labels (page {page.page:,} of {page.total_pages:,})."
+    )
+    st.dataframe(
+        [evaluation_label_row(label) for label in page.items],
+        width="stretch",
+        hide_index=True,
+    )
+
+
+def render_data_export(database: TelemetryDatabase) -> None:
+    """Render canonical CSV download controls for stored telemetry and labels."""
+    st.subheader("Data export")
+    st.caption(
+        "Downloads use canonical import-compatible CSV headers. Telemetry and "
+        "evaluation labels are exported separately. Collected request metadata "
+        "(endpoint, HTTP method, status, test-run link) is not included in "
+        "these canonical CSV files."
+    )
+    overview = get_overview(database)
+    export_columns = st.columns(2)
+    with export_columns[0]:
+        if overview.total_events == 0:
+            st.caption("No stored telemetry events to export.")
+        else:
+            st.download_button(
+                "Download telemetry CSV",
+                data=build_telemetry_csv_export(database),
+                file_name=TELEMETRY_EXPORT_FILENAME,
+                mime="text/csv",
+                key="export_telemetry_csv",
+            )
+    with export_columns[1]:
+        if overview.evaluation_label_count == 0:
+            st.caption("No stored evaluation labels to export.")
+        else:
+            st.download_button(
+                "Download evaluation-label CSV",
+                data=build_labels_csv_export(database),
+                file_name=LABELS_EXPORT_FILENAME,
+                mime="text/csv",
+                key="export_labels_csv",
+            )
 
 
 def render_csv_upload(database: TelemetryDatabase) -> None:
@@ -941,11 +1159,47 @@ def render_model_outputs(database: TelemetryDatabase) -> None:
     st.caption(
         "Model runs and event-aligned predictions are stored in separate "
         "tables from telemetry events and evaluation labels. This section "
-        "trains with the default Isolation Forest configuration on stored "
-        "telemetry, displays model outputs, and evaluates stored predictions "
-        "against separate ground-truth labels; labels are never used for "
-        "training or prediction."
+        "trains an Isolation Forest on stored telemetry, displays model "
+        "outputs, and evaluates stored predictions against separate "
+        "ground-truth labels; labels are never used for training or "
+        "prediction."
     )
+
+    st.markdown("**Model run configuration**")
+    st.caption(
+        "Configuration applies only to the next new run; stored runs remain "
+        "immutable. max_samples and contamination stay fixed at 'auto' so "
+        "they are not tuned using evaluation labels."
+    )
+    configuration_columns = st.columns(3)
+    with configuration_columns[0]:
+        n_estimators = st.number_input(
+            "Isolation Forest trees",
+            min_value=1,
+            max_value=500,
+            value=100,
+            step=1,
+            key="model_n_estimators",
+        )
+    with configuration_columns[1]:
+        random_state = st.number_input(
+            "Random state",
+            min_value=0,
+            max_value=2**32 - 1,
+            value=42,
+            step=1,
+            key="model_random_state",
+        )
+    with configuration_columns[2]:
+        train_fraction = st.number_input(
+            "Training split fraction",
+            min_value=0.5,
+            max_value=0.95,
+            value=0.8,
+            step=0.05,
+            format="%.2f",
+            key="model_train_fraction",
+        )
 
     event_count = database.count_events()
     can_run_model = event_count >= 3
@@ -957,9 +1211,15 @@ def render_model_outputs(database: TelemetryDatabase) -> None:
         now = datetime.now(timezone.utc)
         run_id = "dashboard-" + now.strftime("%Y%m%dT%H%M%S%fZ")
         try:
+            config = IsolationForestConfig(
+                n_estimators=int(n_estimators),
+                random_state=int(random_state),
+            )
             result = run_isolation_forest_pipeline(
                 database,
                 run_id=run_id,
+                config=config,
+                train_fraction=float(train_fraction),
                 created_at=now,
             )
         except (TypeError, ValueError, sqlite3.Error, OSError) as exc:
@@ -1248,7 +1508,11 @@ def render_dashboard(db_path: str | Path | None = None) -> None:
     st.divider()
     render_telemetry_explorer(database)
     st.divider()
+    render_label_explorer(database)
+    st.divider()
     render_csv_upload(database)
+    st.divider()
+    render_data_export(database)
     st.divider()
     render_model_outputs(database)
     st.divider()
@@ -1260,6 +1524,7 @@ __all__ = [
     "ERROR_FILTER_OPTIONS",
     "EVALUATION_CASES_PREVIEW_SIZE",
     "ISSUES_PREVIEW_LIMIT",
+    "LABEL_STATUS_OPTIONS",
     "MODEL_PREDICTIONS_PREVIEW_SIZE",
     "PAGE_SIZE_OPTIONS",
     "UploadErrorPresentation",
@@ -1268,6 +1533,7 @@ __all__ = [
     "build_upload_error_presentation",
     "build_upload_report",
     "confusion_matrix_rows",
+    "evaluation_label_row",
     "evaluation_mismatch_row",
     "explanation_evidence_row",
     "format_average_response_time",
@@ -1278,11 +1544,15 @@ __all__ = [
     "model_run_row",
     "render_csv_upload",
     "render_dashboard",
+    "render_data_export",
+    "render_label_explorer",
     "render_model_evaluation",
     "render_model_explanation",
     "render_model_outputs",
     "render_overview",
     "render_qa_reports",
     "render_telemetry_explorer",
+    "render_telemetry_timeseries",
     "telemetry_event_row",
+    "telemetry_series_chart_rows",
 ]

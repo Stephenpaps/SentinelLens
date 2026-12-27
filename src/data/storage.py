@@ -1589,39 +1589,65 @@ class TelemetryDatabase:
     def query_labels(
         self,
         *,
+        event_id_contains: str | None = None,
+        is_anomaly: bool | None = None,
+        anomaly_type: str | None = None,
         limit: int | None = None,
         offset: int = 0,
     ) -> tuple[list[GroundTruthLabel], int]:
-        """Return paginated evaluation labels and the total label count.
+        """Return filtered, paginated evaluation labels and the match count.
 
         Labels are read only from ``evaluation_labels`` and are never joined
-        to or mixed with telemetry feature queries.
+        to or mixed with telemetry feature queries. Filter values are passed
+        as SQL parameters; ``event_id_contains`` performs substring matching
+        with LIKE wildcards escaped.
         """
         _validate_limit_offset(limit, offset)
+        event_id_contains = _validate_optional_text(
+            event_id_contains, "event_id_contains"
+        )
+        anomaly_type = _validate_optional_text(anomaly_type, "anomaly_type")
+        if is_anomaly is not None and not isinstance(is_anomaly, bool):
+            raise ValueError("is_anomaly must be a bool or None")
+
+        clauses: list[str] = []
+        params: list[object] = []
+        if event_id_contains is not None:
+            clauses.append("event_id LIKE ? ESCAPE '!'")
+            params.append(f"%{_escape_like(event_id_contains)}%")
+        if is_anomaly is not None:
+            clauses.append("is_anomaly = ?")
+            params.append(1 if is_anomaly else 0)
+        if anomaly_type is not None:
+            clauses.append("anomaly_type = ?")
+            params.append(anomaly_type)
+
+        where_sql = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         with self._connection() as connection:
             total_row = connection.execute(
-                "SELECT COUNT(*) AS count FROM evaluation_labels"
+                f"SELECT COUNT(*) AS count FROM evaluation_labels{where_sql}",
+                params,
             ).fetchone()
             total = int(total_row["count"])
             if limit is None:
                 rows = connection.execute(
-                    """
+                    f"""
                     SELECT event_id, is_anomaly, anomaly_type
-                    FROM evaluation_labels
+                    FROM evaluation_labels{where_sql}
                     ORDER BY event_id
                     LIMIT -1 OFFSET ?
                     """,
-                    (offset,),
+                    (*params, offset),
                 ).fetchall()
             else:
                 rows = connection.execute(
-                    """
+                    f"""
                     SELECT event_id, is_anomaly, anomaly_type
-                    FROM evaluation_labels
+                    FROM evaluation_labels{where_sql}
                     ORDER BY event_id
                     LIMIT ? OFFSET ?
                     """,
-                    (limit, offset),
+                    (*params, limit, offset),
                 ).fetchall()
         labels = [
             GroundTruthLabel(

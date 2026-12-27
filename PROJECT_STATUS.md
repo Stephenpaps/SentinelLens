@@ -1,6 +1,6 @@
 # SentinelLens Project Status
 
-Last updated: 2026-12-24
+Last updated: 2026-12-27
 
 ## Project overview
 
@@ -27,9 +27,19 @@ Playwright QA integration with unique test-run IDs, correlated request
 telemetry, stored per-test results, run comparison, and operational pattern
 detection. Milestone 9 adds deterministic test-run reports, performance
 trends, downloadable Markdown/JSON outputs, dashboard report controls, and
-evidence-grounded local Ollama explanations. All milestones 0-9 are complete,
-verified, and published to `origin/main` on 2026-12-24 following explicit user
-approval after all tests passed and the dashboard opened without errors.
+evidence-grounded local Ollama explanations. Milestone 10 adds canonical CSV
+export for stored telemetry and evaluation labels (CLI and dashboard
+downloads), Milestone 11 adds deterministic UTC hourly/daily telemetry
+time-series aggregation with dashboard charts, and Milestone 12 adds a
+filterable, paginated evaluation-label explorer. Milestone 13 is in progress:
+Task 13.1 adds configurable dashboard model-run controls (trees, random state,
+and chronological split fraction) while keeping `max_samples` and
+`contamination` fixed at `auto`. Milestones 0-9 are complete, verified, and
+published to `origin/main` on 2026-12-24 following explicit user approval.
+Milestones 10-12 and Milestone 13 Task 13.1 are verified with 573 tests
+passing (2026-12-27) and were committed and pushed to `origin/main` on
+2026-12-27 following explicit user approval. README was also rewritten as a
+plain-language guide for non-technical readers.
 
 ## Current milestone
 
@@ -109,6 +119,55 @@ approval after all tests passed and the dashboard opened without errors.
   - Dashboard adds a QA test-runs/report section with test-case results,
     findings, trend preview, Markdown/JSON download buttons, and an optional
     local Ollama explanation button.
+- **Milestone 10 — Canonical CSV export:** complete (committed/pushed).
+  - `src/data/export.py` renders stored telemetry and evaluation labels as
+    canonical import-compatible CSV using exact `TELEMETRY_COLUMNS` and
+    `LABEL_COLUMNS` headers, exported to separate files.
+  - `python -m src.data.export` supports `--db`, `--telemetry-out`, and
+    `--labels-out` (at least one output required; missing/non-file databases
+    are rejected). File exports are UTF-8 and written atomically via temp file
+    plus `os.replace`; parent directories are created, and directory targets
+    are rejected. Export is read-only.
+  - Collected request metadata (`endpoint`, `http_method`, `response_status`,
+    `test_run_id`) and all evaluation-label columns are excluded from the
+    canonical telemetry export; files re-import cleanly into a fresh database.
+  - Dashboard adds a Data export section with separate telemetry and
+    evaluation-label download buttons (shown only when data exists) and a
+    caption explaining the canonical column set and metadata exclusion.
+- **Milestone 11 — Telemetry time-series analytics:** complete
+  (committed/pushed).
+  - `TelemetrySeriesPoint` and `build_telemetry_timeseries()` in
+    `src/dashboard/queries.py` aggregate filtered telemetry into deterministic
+    chronological UTC hourly or daily buckets (default daily) with event count,
+    average response time, total errors, events with errors, and total request
+    volume.
+  - Reuses validated `TelemetryFilters` (`TelemetryFilters`/`build_telemetry_filters`)
+    and reads telemetry only; evaluation labels are never queried or joined.
+  - Telemetry explorer adds a "Time-series interval" selector and three
+    Streamlit line charts (average response time, total error count, total
+    request volume) for the current filters, plus a bucket-count caption.
+- **Milestone 12 — Evaluation-label explorer:** complete (committed/pushed).
+  - `TelemetryDatabase.query_labels()` accepts optional parameterized
+    `event_id_contains` (escaped substring match), `is_anomaly`, and
+    `anomaly_type` filters; `LabelFilters`/`build_label_filters()` and
+    `query_evaluation_labels(..., filters=...)` expose validated label-only
+    queries with pagination.
+  - Dashboard adds a separate "Evaluation labels (ground truth, evaluation
+    only)" section between telemetry and CSV upload with event-ID substring,
+    anomaly-type exact, and status filters, rows-per-page selection (10-100),
+    pagination, and a label-only table (`event_id`, `is_anomaly`,
+    `anomaly_type`). Labels are never joined to telemetry rows and never used
+    as model inputs.
+- **Milestone 13 — Configurable and reproducible model runs:** in progress.
+  - **Task 13.1 — Dashboard model-run configuration controls:** complete
+    (committed/pushed). Bounded controls for Isolation Forest trees (1-500, default 100),
+    random state (0-2^32-1, default 42), and chronological training split
+    fraction (0.50-0.95, default 0.80) are passed to the existing pipeline and
+    stored in model-run metadata. `max_samples` and `contamination` remain
+    fixed at `auto`; stored runs remain immutable; labels are never read.
+  - **Task 13.2 — Model-run CLI:** pending. Run the same label-free pipeline
+    offline with validated configuration flags, require an existing database,
+    and print a stored-run summary.
 
 ## Completed milestones
 
@@ -472,10 +531,13 @@ approval after all tests passed and the dashboard opened without errors.
     database verified unchanged at 5,000 telemetry events, 5,000 labels, and
     0 model runs/predictions.
 
-## Roadmap status (Milestones 4-9)
+## Roadmap status (Milestones 4-13)
 
 Milestones 0-9 are complete, verified, and committed/pushed to `origin/main` on
-2026-12-24 following explicit user approval.
+2026-12-24 following explicit user approval. Milestones 10-12 and Milestone 13
+Task 13.1 are complete, verified (573 tests passing), and committed/pushed to
+`origin/main` on 2026-12-27 following explicit user approval. Milestone 13
+Task 13.2 is next.
 
 - **Milestone 4 — ML Evaluation:** complete.
   - separate evaluation package compares stored predictions with
@@ -530,11 +592,35 @@ Milestones 0-9 are complete, verified, and committed/pushed to `origin/main` on
   - local Ollama report explanation grounded only in deterministic report
     evidence, strictly parsed, marked unverified, and never mutating stored
     data; labels and raw test error messages excluded from prompts
+- **Milestone 10 — Canonical CSV Export:** complete (committed/pushed).
+  - read-only canonical telemetry and evaluation-label exports using exact
+    ingestion headers
+  - separate files for telemetry and labels; collected request metadata and
+    labels excluded from telemetry CSV
+  - atomic UTF-8 file writes, missing-database/directory validation, CLI, and
+    dashboard download buttons
+- **Milestone 11 — Telemetry Time-Series Analytics:** complete
+  (committed/pushed).
+  - deterministic UTC hourly/daily bucketing of filtered telemetry
+  - event counts, average response time, error totals, error-event counts,
+    and request-volume totals
+  - telemetry-only queries and three dashboard line charts
+- **Milestone 12 — Evaluation-Label Explorer:** complete (committed/pushed).
+  - optional event-ID substring, anomaly-status, and anomaly-type label filters
+  - label-only filtered queries with pagination and validation
+  - separate dashboard label table and filters that never mix with telemetry
+- **Milestone 13 — Configurable and Reproducible Model Runs:** in progress.
+  - **Task 13.1 — Dashboard model-run configuration controls:** complete
+    (committed/pushed); bounded trees (1-500), random state (0-2^32-1), and training
+    split fraction (0.50-0.95) controls; `max_samples`/`contamination` fixed
+    at `auto`; immutable stored runs; labels never read.
+  - **Task 13.2 — Model-run CLI:** pending offline label-free pipeline CLI
+    with validated configuration flags and a stored-run summary.
 
 ## Architectural principles
 
 - SQLite remains the canonical database.
-- CSV import/export remains supported.
+- CSV import and canonical CSV export are supported.
 - Ground-truth labels must never enter model feature inputs.
 - ML is responsible for detection; Ollama is responsible for explanation.
 - Local inference is preferred.
@@ -552,8 +638,10 @@ Milestones 0-9 are complete, verified, and committed/pushed to `origin/main` on
   (additive migration applied; historical metadata columns remain NULL; 0
   collected demo rows, 0 QA test runs, 0 model runs, and 0 model predictions).
 - The Streamlit dashboard in `app.py` provides overview metrics, a filtered
-  and paginated telemetry explorer, and separate in-memory CSV uploads using
-  the stream import adapter.
+  and paginated telemetry explorer with hourly/daily time-series line charts,
+  a separate filterable/paginated evaluation-label table, separate in-memory
+  CSV uploads using the stream import adapter, and canonical telemetry/label
+  CSV download buttons (collected request metadata excluded).
 - Verified against the local database through the real `app.py` entry point:
   5,000 telemetry events, average response time about 199.37 ms, 8,327 total
   recorded errors across 3,892 events with errors, 5,000 evaluation labels, and
@@ -623,6 +711,50 @@ Milestones 0-9 are complete, verified, and committed/pushed to `origin/main` on
     each, status passed); report CLI rendered comparison with prior run and
     performance trends. A copy of the local database migrated to schema version
     3 while preserving 5,000 telemetry events and 5,000 labels.
+- Verified Milestone 13 Task 13.1 through 3 new tests and the full **573
+  passed** suite (2026-12-27):
+  - `tests/test_model_run_controls.py` (3 tests): default controls store the
+    existing default configuration, custom trees/random-state/split values are
+    stored and reflected in predictions/table, and later configuration changes
+    apply only to the next new run while the prior stored run stays identical.
+  - Focused model-control/UI/QA regression run: **59 passed**; full suite
+    **573 passed**. These AppTest runs use isolated pytest `tmp_path`
+    databases; the original local database was not modified.
+  - Copy smoke under `/tmp/opencode/m13-smoke`: Streamlit `AppTest` set 11
+    trees, random state 7, and a 0.75 split on a copy of the 5,000-event
+    database; the stored run recorded those settings with 3,750 training rows
+    and 1,250 predictions, `max_samples`/`contamination` stayed `auto`, and
+    the copy retained 5,000 events/labels. Original
+    `data/sentinel_lens.db` SHA-256 remained
+    `5051af3abe4d5b415663a4a1a47225791ae7237c5fa9fef7dd9bfb1c875ff994`.
+- Verified Milestones 10-12 through 27 new tests and the full **570 passed**
+  suite (2026-12-27):
+  - `tests/test_data_export.py` (9 tests): header-only empty exports, record
+    type validation, exact round-trip through ingestion and fresh-database
+    import, canonical headers with collected metadata excluded, atomic writes
+    without temp leftovers, directory/non-database validation, CLI outputs and
+    errors, and dashboard download controls for populated/empty databases.
+  - `tests/test_dashboard_analytics.py` (10 tests): daily/hourly aggregate
+    values and ordering, filter reuse (errors, UTC dates, escaped wildcards,
+    response bounds), label non-access, empty/error validation, immutability,
+    point validation, chart-row helper, and dashboard interval switch/filter
+    behavior with three chart elements.
+  - `tests/test_label_explorer.py` (5 tests): label-only table rows,
+    dashboard filtering/pagination/separate tables, page-size changes, normal
+    filter/empty state, and read-only filtered query helper.
+  - Added filter tests to `tests/test_storage.py` (1 new test) and
+    `tests/test_dashboard_queries.py` (2 new tests).
+  - Updated the QA dashboard privacy assertion in `tests/test_qa_reports.py`
+    so evaluation-label values may appear only in the dedicated label-explorer
+    table and never in markdown/warnings/errors/info or telemetry/QA tables.
+  - Smoke under `/tmp/opencode/m10-smoke` using a copy of the local database:
+    CLI exported 5,000 telemetry and 5,000 label rows with exact canonical
+    headers; re-importing both files into a fresh database reproduced all
+    5,000 events and labels exactly; hourly analytics produced 417 buckets and
+    daily analytics 18 buckets covering all 5,000 events; Streamlit `AppTest`
+    rendered the real-data dashboard without exceptions (2 tables, 2 download
+    buttons). The original `data/sentinel_lens.db` hash and row counts stayed
+    unchanged (5,000 events, 5,000 labels, 0 model runs/predictions).
 - Generated CSV files and SQLite databases are ignored by Git and must be
   recreated locally using the documented commands.
 
@@ -635,8 +767,9 @@ Milestones 0-9 are complete, verified, and committed/pushed to `origin/main` on
 | `src/data/migrations.py` | Versioned additive SQLite schema migrations (baseline, nullable request metadata, QA test-run/result tables) |
 | `src/data/storage.py` | SQLite repository and schema initialization via migrations for telemetry, labels, collected request metadata, model runs/predictions, QA runs/results, overview counts, and filtered/paginated queries |
 | `src/data/importer.py` | Orphan-safe, idempotent path- or stream-based CSV-to-SQLite import workflow and CLI |
-| `src/dashboard/queries.py` | Streamlit-free typed filter, pagination, overview, telemetry/label/model-output read-only query helpers |
-| `src/dashboard/ui.py` | Streamlit dashboard UI: overview, telemetry explorer, CSV upload feedback, separate model outputs/run trigger, and UI helpers |
+| `src/data/export.py` | Read-only canonical CSV rendering/export for telemetry and labels, atomic file writer, and `python -m src.data.export` CLI |
+| `src/dashboard/queries.py` | Streamlit-free typed filter/pagination/overview helpers, telemetry time-series aggregation, label-filter queries, and model-output read-only query helpers |
+| `src/dashboard/ui.py` | Streamlit dashboard UI: overview, telemetry explorer with time-series charts, evaluation-label explorer, CSV upload/download sections, separate model outputs/run trigger, and UI helpers |
 | `src/features/engineering.py` | Numeric telemetry feature selection, validation, immutable matrix, and event-ID mapping |
 | `src/features/splitting.py` | Deterministic chronological train/evaluation feature-matrix splitting |
 | `src/models/isolation_forest.py` | Isolation Forest configuration, training, event-aligned predictions/scores, and validation |
@@ -697,10 +830,15 @@ Milestones 0-9 are complete, verified, and committed/pushed to `origin/main` on
 - Milestones 7-9 added no other Python dependencies; reporting/trends are
   deterministic local code and explanations use the existing local Ollama HTTP
   client.
+- Milestones 10-12 added no new dependencies; CSV export uses standard-library
+  `csv`, `io`, `tempfile`, and `os`, while time-series charts use the existing
+  Streamlit `line_chart`. Milestone 13 Task 13.1 added no dependencies and
+  reuses `IsolationForestConfig`, `run_isolation_forest_pipeline()`, and
+  Streamlit `number_input` controls.
 
 ## Tests
 
-- Latest result: **543 passed** (2026-12-24), command:
+- Latest result: **573 passed** (2026-12-27), command:
   `.venv/bin/python -m pytest -q`
 - Baseline history: the earlier roadmap request cited 97 tests (the Task 2.3
   baseline before the upload-message follow-up); the suite was 103 passing
@@ -711,8 +849,10 @@ Milestones 0-9 are complete, verified, and committed/pushed to `origin/main` on
   integration/storage/query/dashboard model-output tests (306 total),
   Milestone 4 added 19 evaluation/query/UI tests (325 total), Milestone 5
   added 60 explanation tests (385 total), Milestone 6 added 95 demo-app
-  tests (480 total), and Milestones 7-9 added 63 collection/QA/report tests
-  (543 total).
+  tests (480 total), Milestones 7-9 added 63 collection/QA/report tests
+  (543 total), Milestones 10-12 added 27 export/analytics/label tests
+  (570 total), and Milestone 13 Task 13.1 added 3 model-run-control tests
+  (573 total).
 - Task 2.1 focused result: **41 passed**
   (`tests/test_storage.py tests/test_dashboard_queries.py`)
 - Task 2.2 focused result: **27 passed**
@@ -739,12 +879,28 @@ Milestones 0-9 are complete, verified, and committed/pushed to `origin/main` on
 - Milestones 7-9 focused result: **63 passed** across
   `tests/test_telemetry_collection.py`, `tests/test_qa_integration.py`, and
   `tests/test_qa_reports.py`
+- Milestones 10-12 focused results: **59 passed** across
+  `tests/test_data_export.py`, `tests/test_dashboard_ui.py`,
+  `tests/test_importer.py`, and `tests/test_stream_upload.py` (export/UI/
+  upload compatibility); **68 passed** across
+  `tests/test_dashboard_analytics.py`, `tests/test_dashboard_ui.py`, and
+  `tests/test_dashboard_queries.py` (time-series/query compatibility);
+  **66 passed** across `tests/test_label_explorer.py`,
+  `tests/test_dashboard_queries.py`, and `tests/test_storage.py` (label
+  explorer/filter/storage compatibility)
+- Milestone 13 Task 13.1 focused result: **59 passed** across
+  `tests/test_model_run_controls.py`, `tests/test_dashboard_ui.py`, and
+  `tests/test_qa_reports.py` (model controls/UI/QA regression)
 - Test files:
   - `tests/test_generate.py` (16 tests)
   - `tests/test_ingestion.py` (10 tests)
-  - `tests/test_storage.py` (33 tests)
+  - `tests/test_storage.py` (34 tests)
   - `tests/test_importer.py` (2 tests)
-  - `tests/test_dashboard_queries.py` (25 tests)
+  - `tests/test_data_export.py` (9 tests)
+  - `tests/test_dashboard_queries.py` (27 tests)
+  - `tests/test_dashboard_analytics.py` (10 tests)
+  - `tests/test_label_explorer.py` (5 tests)
+  - `tests/test_model_run_controls.py` (3 tests)
   - `tests/test_stream_upload.py` (15 tests)
   - `tests/test_dashboard_ui.py` (33 tests)
   - `tests/test_feature_engineering.py` (53 tests)
@@ -799,6 +955,10 @@ Milestones 0-9 are complete, verified, and committed/pushed to `origin/main` on
   of the Streamlit dashboard (`http://127.0.0.1:8501`, HTTP 200, no page or
   console errors, QA test-runs/reports section visible). Inspect `git log -1`
   for the current commit hash. No force-push or history rewrite.
+- Current HEAD at the 2026-12-27 session start was `ef28951`. Milestones 10-12
+  and Milestone 13 Task 13.1 (including the plain-language README rewrite) were
+  committed and pushed to `origin/main` on 2026-12-27 following explicit user
+  approval. Inspect `git log -1` for the commit hash.
 
 ## Known issues
 
@@ -813,9 +973,20 @@ Milestones 0-9 are complete, verified, and committed/pushed to `origin/main` on
   process samples clamped to 0-100 with safe 0 fallbacks.
 - The dashboard has no authentication and is intended for local synthetic data
   only.
-- The dashboard does not yet chart time series or show a browsable
-  evaluation-label table; labels appear as separate overview counts, upload
-  results/issues, and the selected-run evaluation report.
+- Milestones 10-12 add canonical CSV export, telemetry time-series charts, and
+  a browsable evaluation-label explorer. Canonical telemetry export writes only
+  `TELEMETRY_COLUMNS` to a separate file and intentionally excludes collected
+  request metadata (`endpoint`, `http_method`, `response_status`,
+  `test_run_id`) and all labels; label export uses `LABEL_COLUMNS` in a
+  separate file. Exported files are UTF-8 with standard CSV line endings and
+  round-trip through the existing importer. Time-series charts are
+  deterministic aggregates of filtered telemetry only in UTC hourly or daily
+  buckets (no labels); buckets cover only periods containing events (no zero-
+  filled gaps) and the UI displays three line charts without a separate table
+  export. The label explorer reads only `evaluation_labels`, shows at most 100
+  rows per page (default 50), supports event-ID substring, exact anomaly-type,
+  and anomaly-status filters, and never joins labels to telemetry or QA report
+  tables. The dashboard remains local-only with no authentication.
 - Task 3.1 feature preparation, Task 3.2 in-memory Isolation Forest training,
   Task 3.3 event-aligned predictions/scores, Task 3.4 local artifact and
   metadata persistence, Task 3.5 database model-output storage and separate
@@ -827,11 +998,16 @@ Milestones 0-9 are complete, verified, and committed/pushed to `origin/main` on
   count, undefined metrics show `N/A`, evaluation results are not persisted, and
   false-positive/false-negative tables preview the first 50 cases each. The
   dashboard model-output section previews the first 50 predictions for the
-  selected run and the latest 200 model runs, and its run button uses the
-  default Isolation Forest configuration and 80/20 split only. Artifact files
-  use joblib/pickle serialization and must only be loaded from trusted local
-  sources; schema versioning is currently version 1 and scikit-learn version
-  compatibility is recorded but not auto-migrated.
+  selected run and the latest 200 model runs. Milestone 13 Task 13.1 adds
+  bounded controls for trees (1-500, default 100), random state
+  (0-2^32-1, default 42), and chronological training split fraction
+  (0.50-0.95, default 0.80); `max_samples` and `contamination` remain fixed at
+  `auto`, controls apply only to the next new run, and stored runs remain
+  immutable. There is no model-run CLI yet (Task 13.2), and `max_samples`/
+  `contamination` tuning is intentionally unavailable to avoid label-tuned
+  configuration. Artifact files use joblib/pickle serialization and must only
+  be loaded from trusted local sources; schema versioning is currently version
+  1 and scikit-learn version compatibility is recorded but not auto-migrated.
 - Milestone 5 adds local-only Ollama explanations in `src/llm/` and a grounded
   explanation panel in the selected-run dashboard model-outputs section.
   Explanations use only stored telemetry and model predictions (top 5
@@ -874,7 +1050,21 @@ Milestones 0-9 are complete, verified, and committed/pushed to `origin/main` on
 **Milestone 8 — Playwright QA Integration:** complete.
 **Milestone 9 — QA Intelligence and Reporting:** complete.
 
+**Milestone 10 — Canonical CSV Export:** complete (committed/pushed).
+**Milestone 11 — Telemetry Time-Series Analytics:** complete
+(committed/pushed).
+**Milestone 12 — Evaluation-Label Explorer:** complete (committed/pushed).
+**Milestone 13 — Configurable and Reproducible Model Runs:** in progress.
+- **Task 13.1 — Dashboard model-run configuration controls:** complete
+  (committed/pushed).
+- **Task 13.2 — Model-run CLI:** next.
+
 ## Immediate next task
 
 Milestones 0-9 are implemented, tested, documented, and committed/pushed to
-`origin/main` on 2026-12-24 following explicit user approval.
+`origin/main` on 2026-12-24 following explicit user approval. Milestones 10-12
+and Milestone 13 Task 13.1 are implemented, tested (573 passed), documented,
+and committed/pushed to `origin/main` on 2026-12-27 following explicit user
+approval. The next task is **Milestone 13 Task 13.2 — model-run CLI**:
+implement `python -m src.models` with validated configuration flags,
+existing-database requirement, and a stored-run summary without reading labels.

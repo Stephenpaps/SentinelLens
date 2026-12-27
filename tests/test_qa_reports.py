@@ -749,9 +749,24 @@ def test_dashboard_renders_qa_reports_and_download_controls(
             at.warning,
             at.error,
             at.info,
-            at.dataframe,
         )
         for item in collection
+    )
+    # Evaluation labels are rendered only in the dedicated label explorer
+    # table (Milestone 12), never in telemetry or QA report tables.
+    label_columns = ["event_id", "is_anomaly", "anomaly_type"]
+    label_frames = [
+        frame for frame in at.dataframe if list(frame.value.columns) == label_columns
+    ]
+    assert len(label_frames) == 1
+    assert any(
+        "secret_label_value" in str(record)
+        for record in label_frames[0].value.to_dict("records")
+    )
+    assert not any(
+        "secret_label_value" in str(frame.value)
+        for frame in at.dataframe
+        if list(frame.value.columns) != label_columns
     )
     assert report.generated_at.endswith("Z")
     assert database.fetch_collected_events() == before_events

@@ -10,9 +10,11 @@ import pytest
 from src.dashboard.queries import (
     DEFAULT_PAGE_SIZE,
     MAX_PAGE_SIZE,
+    LabelFilters,
     Page,
     Pagination,
     TelemetryFilters,
+    build_label_filters,
     build_telemetry_filters,
     get_overview,
     query_evaluation_labels,
@@ -368,3 +370,82 @@ def test_query_model_evaluation_compares_stored_run_with_separate_labels(
 
     with pytest.raises(ValueError, match="does not exist"):
         query_model_evaluation(database, "missing-run")
+
+
+def test_build_label_filters_normalizes_and_validates_inputs() -> None:
+    filters = build_label_filters(
+        event_id_contains="  EVT-000  ",
+        is_anomaly=True,
+        anomaly_type="  error_burst  ",
+    )
+    assert filters == LabelFilters(
+        event_id_contains="EVT-000",
+        is_anomaly=True,
+        anomaly_type="error_burst",
+    )
+    assert build_label_filters(
+        event_id_contains="  ", anomaly_type=" "
+    ) == LabelFilters()
+
+    with pytest.raises(ValueError, match="event_id_contains"):
+        build_label_filters(event_id_contains=123)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="anomaly_type"):
+        build_label_filters(anomaly_type=123)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="is_anomaly"):
+        build_label_filters(is_anomaly="yes")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="event_id_contains"):
+        LabelFilters(event_id_contains="   ")
+    with pytest.raises(ValueError, match="anomaly_type"):
+        LabelFilters(anomaly_type="")
+    with pytest.raises(ValueError, match="is_anomaly"):
+        LabelFilters(is_anomaly=1)  # type: ignore[arg-type]
+
+
+def test_query_evaluation_labels_filters_without_mixing_telemetry(
+    tmp_path: Path,
+) -> None:
+    database = _make_database(tmp_path)
+
+    anomalies = query_evaluation_labels(
+        database,
+        Pagination(page=1, page_size=2),
+        filters=build_label_filters(is_anomaly=True),
+    )
+    assert [label.event_id for label in anomalies.items] == [
+        "EVT-000002",
+        "EVT-000004",
+    ]
+    assert anomalies.total == 3
+    assert anomalies.total_pages == 2
+    assert anomalies.has_next is True
+    assert all(label.is_anomaly == 1 for label in anomalies.items)
+
+    latency = query_evaluation_labels(
+        database,
+        filters=build_label_filters(
+            event_id_contains="00000",
+            anomaly_type="latency_spike",
+        ),
+    )
+    assert [label.event_id for label in latency.items] == [
+        "EVT-000002",
+        "EVT-000004",
+        "EVT-000006",
+    ]
+    assert latency.total == 3
+
+    none = query_evaluation_labels(
+        database,
+        filters=build_label_filters(event_id_contains="missing"),
+    )
+    assert none.items == ()
+    assert none.total == 0
+    assert none.total_pages == 0
+
+    telemetry_page = query_telemetry_events(database)
+    assert telemetry_page.total == 7
+    assert all(
+        not hasattr(event, "is_anomaly") for event in telemetry_page.items
+    )
+    with pytest.raises(TypeError, match="filters"):
+        query_evaluation_labels(database, filters=object())  # type: ignore[arg-type]

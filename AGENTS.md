@@ -131,10 +131,45 @@ waiting for approval where required.
     comparisons in Markdown/JSON with dashboard download controls
   - evidence-grounded, strictly parsed, read-only local Ollama report
     explanations marked unverified; labels and raw test error messages excluded
+- **Milestone 10:** Canonical CSV export — complete (committed/pushed):
+  - `src/data/export.py` read-only canonical CSV rendering/exports using exact
+    `TELEMETRY_COLUMNS` and `LABEL_COLUMNS`, separate files, and atomic UTF-8
+    writes
+  - `python -m src.data.export` CLI (`--db`, `--telemetry-out`,
+    `--labels-out`; requires at least one output and an existing database)
+  - dashboard Data export download buttons; collected request metadata and
+    labels excluded from telemetry CSV
+- **Milestone 11:** Telemetry time-series analytics — complete
+  (committed/pushed):
+  - `TelemetrySeriesPoint` and `build_telemetry_timeseries()` aggregate
+    filtered telemetry into deterministic chronological UTC hourly/daily
+    buckets with counts, average response time, errors, and request volume
+  - telemetry-only queries; dashboard interval selector and three
+    `st.line_chart` charts
+- **Milestone 12:** Evaluation-label explorer — complete (committed/pushed):
+  - optional escaped `event_id_contains`, `is_anomaly`, and `anomaly_type`
+    filters on `TelemetryDatabase.query_labels()`
+  - `LabelFilters`/`build_label_filters()` and filtered
+    `query_evaluation_labels()`; separate dashboard label filters, pagination,
+    and label-only table
+- **Milestone 13:** Configurable and reproducible model runs — in progress:
+  - **Task 13.1 — Dashboard model-run configuration controls:** complete
+    (committed/pushed). Bounded controls for Isolation Forest trees (1-500, default 100),
+    random state (0-2^32-1, default 42), and chronological training split
+    fraction (0.50-0.95, default 0.80) are passed to the existing pipeline and
+    stored in run metadata. `max_samples` and `contamination` stay fixed at
+    `auto`; stored runs remain immutable; labels are never read.
+  - **Task 13.2 — Model-run CLI:** pending. Run the same label-free pipeline
+    offline with validated configuration flags, require an existing database,
+    and print a stored-run summary.
 
 All Milestones 0-9 are complete and were committed/pushed to `origin/main` on
-2026-12-24 following explicit user approval after verification. Do not claim
-unimplemented future work exists.
+2026-12-24 following explicit user approval after verification. Milestones
+10-12 and Milestone 13 Task 13.1 are implemented and verified (573 tests
+passing on 2026-12-27) and were committed/pushed to `origin/main` on
+2026-12-27 following explicit user approval, including a plain-language README
+rewrite for non-technical readers. Milestone 13 Tasks 13.2+ are not
+implemented; do not claim unimplemented future work exists.
 
 ## Important implementation decisions
 
@@ -300,6 +335,41 @@ unimplemented future work exists.
   raw test error messages), strictly parses summary/hypotheses/recommendations,
   marks output unverified, and never writes to SQLite. Dashboard report
   controls include downloads and the optional explanation button.
+- `src/data/export.py` provides read-only canonical CSV export. Telemetry
+  export writes only `TELEMETRY_COLUMNS` to its own file and never includes
+  evaluation labels or collected request metadata (`endpoint`, `http_method`,
+  `response_status`, `test_run_id`); label export writes only `LABEL_COLUMNS`
+  to a separate file. Files are UTF-8 canonical CSV with headers and
+  round-trip through the existing importer. Writes use a temporary file in the
+  target directory plus `os.replace`; reject directory targets, create parent
+  directories, and leave no temporary files behind. The CLI requires at least
+  one output path and must reject missing/non-file databases without creating
+  a new database. Export must never modify SQLite.
+- `src/dashboard/queries.py` time-series analytics (`TelemetrySeriesPoint`,
+  `build_telemetry_timeseries()`) aggregate only telemetry events matching the
+  validated `TelemetryFilters` into chronological UTC bucket starts aligned to
+  whole hours (`interval="hour"`) or midnight (`interval="day"`, default).
+  Buckets contain event count, rounded average response time, total error
+  count, events with errors, and total request volume. Empty results return an
+  empty tuple; buckets cover only populated intervals (no zero-filled gaps) and
+  label tables are never queried or joined.
+- `src/data/storage.py` `query_labels()` and `src/dashboard/queries.py`
+  `LabelFilters`/`build_label_filters()`/`query_evaluation_labels()` provide
+  label-only filtering and pagination: escaped, parameterized
+  `event_id_contains` substring matching, optional boolean `is_anomaly`, and
+  exact `anomaly_type` (blank inputs normalize to `None`). Labels remain
+  evaluation-only, are never joined to telemetry rows, and are never model
+  inputs. The dashboard label explorer is a separate table/section from the
+  telemetry explorer, CSV upload, and QA report tables.
+- Milestone 13 Task 13.1 dashboard controls in `src/dashboard/ui.py` configure
+  only `n_estimators` (1-500, default 100), `random_state` (0-2^32-1, default
+  42), and `train_fraction` (0.50-0.95, default 0.80) for the next new model
+  run. `max_samples` and `contamination` remain fixed at `"auto"` so they are
+  not tuned against evaluation labels. Controls are passed as an
+  `IsolationForestConfig` plus `train_fraction` to
+  `run_isolation_forest_pipeline()`, stored run metadata records the chosen
+  values, stored runs remain immutable, and evaluation labels are never read
+  during training or prediction.
 
 ## Development principles
 
@@ -370,14 +440,18 @@ Additional rules:
   `python -m pytest -q` (with `.venv` active, or `.venv/bin/python -m pytest -q`).
 - Verify documented commands against the actual implementation.
 - Never claim tests passed without running them.
-- Current documented baseline: 543 tests passing (Milestones 7-9 complete). The
-  Task 2.3 baseline before the upload-message follow-up was 97 tests; after
-  that follow-up it was 103 tests, after Task 3.1 it was 138 tests, after
-  Task 3.2 it was 212 tests, after Task 3.3 it was 228 tests, after Task 3.4 it
-  was 271 tests, after Task 3.5 it was 306 tests, after Milestone 4 evaluation
-  it was 325 tests, Milestone 5 explanations added 60 tests for 385 total,
-  Milestone 6 demo-app tests added 95 tests for 480 total, and Milestones 7-9
-  added 63 collection/QA/report tests for 543 total.
+- Current documented baseline: 573 tests passing (Milestones 10-12 and
+  Milestone 13 Task 13.1 complete and pushed on 2026-12-27). The Task 2.3
+  baseline before the upload-message follow-up was 97
+  tests; after that follow-up it was 103 tests, after Task 3.1 it was 138
+  tests, after Task 3.2 it was 212 tests, after Task 3.3 it was 228 tests,
+  after Task 3.4 it was 271 tests, after Task 3.5 it was 306 tests, after
+  Milestone 4 evaluation it was 325 tests, Milestone 5 explanations added 60
+  tests for 385 total, Milestone 6 demo-app tests added 95 tests for 480
+  total, Milestones 7-9 added 63 collection/QA/report tests for 543 total,
+  Milestones 10-12 added 27 export/analytics/label-explorer tests for 570
+  total, and Milestone 13 Task 13.1 added 3 model-run-control tests for 573
+  total.
 
 ## How to resume work in a new session
 

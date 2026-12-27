@@ -32,6 +32,8 @@ T = TypeVar("T")
 
 MAX_PAGE_SIZE = 200
 DEFAULT_PAGE_SIZE = 50
+TELEMETRY_SERIES_INTERVALS = ("hour", "day")
+DEFAULT_TELEMETRY_SERIES_INTERVAL = "day"
 
 
 def _validate_response_bound(value: float | None, name: str) -> None:
@@ -201,6 +203,63 @@ def build_telemetry_filters(
 
 
 @dataclass(frozen=True, slots=True)
+class LabelFilters:
+    """Validated filters for evaluation-label queries.
+
+    Use :func:`build_label_filters` to normalize blank text inputs before
+    constructing this structure.
+    """
+
+    event_id_contains: str | None = None
+    is_anomaly: bool | None = None
+    anomaly_type: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.event_id_contains is not None:
+            if not isinstance(self.event_id_contains, str):
+                raise ValueError("event_id_contains must be a string or None")
+            if not self.event_id_contains.strip():
+                raise ValueError("event_id_contains must not be blank")
+        if self.is_anomaly is not None and not isinstance(
+            self.is_anomaly, bool
+        ):
+            raise ValueError("is_anomaly must be a bool or None")
+        if self.anomaly_type is not None:
+            if not isinstance(self.anomaly_type, str):
+                raise ValueError("anomaly_type must be a string or None")
+            if not self.anomaly_type.strip():
+                raise ValueError("anomaly_type must not be blank")
+
+
+def build_label_filters(
+    *,
+    event_id_contains: str | None = None,
+    is_anomaly: bool | None = None,
+    anomaly_type: str | None = None,
+) -> LabelFilters:
+    """Validate and normalize user-facing evaluation-label filter inputs.
+
+    Raises:
+        ValueError: If any filter value is invalid.
+    """
+    if event_id_contains is not None:
+        if not isinstance(event_id_contains, str):
+            raise ValueError("event_id_contains must be a string or None")
+        event_id_contains = event_id_contains.strip() or None
+    if anomaly_type is not None:
+        if not isinstance(anomaly_type, str):
+            raise ValueError("anomaly_type must be a string or None")
+        anomaly_type = anomaly_type.strip() or None
+    if is_anomaly is not None and not isinstance(is_anomaly, bool):
+        raise ValueError("is_anomaly must be a bool or None")
+    return LabelFilters(
+        event_id_contains=event_id_contains,
+        is_anomaly=is_anomaly,
+        anomaly_type=anomaly_type,
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class Pagination:
     """One-based page request with a bounded page size."""
 
@@ -288,6 +347,162 @@ def get_overview(database: TelemetryDatabase) -> TelemetryOverview:
     return database.fetch_overview()
 
 
+@dataclass(frozen=True, slots=True)
+class TelemetrySeriesPoint:
+    """Aggregated telemetry metrics for one UTC time bucket.
+
+    Bucket timestamps are canonical UTC ISO 8601 strings aligned to a whole
+    hour (``hour`` interval) or midnight (``day`` interval). Values are
+    computed from stored telemetry events only; evaluation labels are never
+    read.
+    """
+
+    bucket_start: str
+    event_count: int
+    average_response_time_ms: float
+    total_error_count: int
+    events_with_errors: int
+    total_request_volume: int
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.bucket_start, str) or not self.bucket_start.strip():
+            raise ValueError(
+                "bucket_start must be a non-empty UTC ISO 8601 timestamp"
+            )
+        text = self.bucket_start.strip()
+        try:
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError(
+                "bucket_start must be a non-empty UTC ISO 8601 timestamp"
+            ) from exc
+        if parsed.tzinfo is None or parsed.utcoffset() != timezone.utc.utcoffset(None):
+            raise ValueError("bucket_start must use UTC")
+        if (
+            parsed.minute != 0
+            or parsed.second != 0
+            or parsed.microsecond != 0
+            or parsed.strftime("%Y-%m-%dT%H:%M:%SZ") != text
+        ):
+            raise ValueError(
+                "bucket_start must be a canonical whole-hour UTC timestamp"
+            )
+        for name in (
+            "event_count",
+            "total_error_count",
+            "events_with_errors",
+            "total_request_volume",
+        ):
+            value = getattr(self, name)
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, int)
+                or value < 0
+            ):
+                raise ValueError(f"{name} must be a non-negative integer")
+        if self.event_count < 1:
+            raise ValueError("event_count must be at least 1")
+        if self.events_with_errors > self.event_count:
+            raise ValueError(
+                "events_with_errors must be less than or equal to event_count"
+            )
+        if self.total_error_count < self.events_with_errors:
+            raise ValueError(
+                "total_error_count must be at least events_with_errors"
+            )
+        average = self.average_response_time_ms
+        if (
+            isinstance(average, bool)
+            or not isinstance(average, (int, float))
+            or not math.isfinite(float(average))
+            or float(average) <= 0.0
+        ):
+            raise ValueError(
+                "average_response_time_ms must be a finite number greater "
+                "than 0"
+            )
+
+
+def _timeseries_bucket_start(timestamp: str, interval: str) -> str:
+    """Return the canonical UTC bucket start containing ``timestamp``."""
+    try:
+        parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+    except (AttributeError, ValueError) as exc:
+        raise ValueError(
+            f"stored telemetry timestamp is not ISO 8601: {timestamp!r}"
+        ) from exc
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    parsed = parsed.astimezone(timezone.utc)
+    if interval == "day":
+        bucket = parsed.replace(hour=0, minute=0, second=0, microsecond=0)
+    else:
+        bucket = parsed.replace(minute=0, second=0, microsecond=0)
+    return bucket.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def build_telemetry_timeseries(
+    database: TelemetryDatabase,
+    filters: TelemetryFilters | None = None,
+    *,
+    interval: str = DEFAULT_TELEMETRY_SERIES_INTERVAL,
+) -> tuple[TelemetrySeriesPoint, ...]:
+    """Aggregate stored telemetry into chronological UTC time buckets.
+
+    Matching events are selected through the same validated telemetry filters
+    as the dashboard explorer and are never joined to evaluation labels.
+    Empty results return an empty tuple. Buckets are ordered oldest to newest
+    and contain deterministic event counts, response-time averages, error
+    totals, error-event counts, and request-volume totals.
+    """
+    if not isinstance(database, TelemetryDatabase):
+        raise TypeError("database must be a TelemetryDatabase")
+    if filters is not None and not isinstance(filters, TelemetryFilters):
+        raise TypeError("filters must be a TelemetryFilters or None")
+    if interval not in TELEMETRY_SERIES_INTERVALS:
+        raise ValueError("interval must be 'hour' or 'day'")
+
+    active_filters = filters if filters is not None else TelemetryFilters()
+    events, _ = database.query_events(
+        event_id_contains=active_filters.event_id_contains,
+        start_timestamp=active_filters.start_timestamp,
+        end_timestamp=active_filters.end_timestamp,
+        has_errors=active_filters.has_errors,
+        min_response_time_ms=active_filters.min_response_time_ms,
+        max_response_time_ms=active_filters.max_response_time_ms,
+        limit=None,
+        offset=0,
+    )
+
+    buckets: dict[str, list[float]] = {}
+    for event in events:
+        bucket_start = _timeseries_bucket_start(event.timestamp, interval)
+        accumulator = buckets.setdefault(bucket_start, [0, 0.0, 0, 0, 0])
+        accumulator[0] += 1
+        accumulator[1] += event.response_time_ms
+        accumulator[2] += event.error_count
+        if event.error_count > 0:
+            accumulator[3] += 1
+        accumulator[4] += event.request_volume
+
+    points: list[TelemetrySeriesPoint] = []
+    for bucket_start in sorted(buckets):
+        count, response_total, error_total, error_events, request_total = (
+            buckets[bucket_start]
+        )
+        points.append(
+            TelemetrySeriesPoint(
+                bucket_start=bucket_start,
+                event_count=int(count),
+                average_response_time_ms=round(response_total / count, 4),
+                total_error_count=int(error_total),
+                events_with_errors=int(error_events),
+                total_request_volume=int(request_total),
+            )
+        )
+    return tuple(points)
+
+
 def query_telemetry_events(
     database: TelemetryDatabase,
     filters: TelemetryFilters | None = None,
@@ -319,10 +534,22 @@ def query_telemetry_events(
 def query_evaluation_labels(
     database: TelemetryDatabase,
     pagination: Pagination | None = None,
+    *,
+    filters: LabelFilters | None = None,
 ) -> Page[GroundTruthLabel]:
-    """Return a paginated page of evaluation-only ground-truth labels."""
+    """Return a filtered, paginated page of evaluation-only labels.
+
+    Labels are read only from ``evaluation_labels`` and are never joined to
+    or mixed with telemetry event rows.
+    """
     active_pagination = pagination if pagination is not None else Pagination()
+    if filters is not None and not isinstance(filters, LabelFilters):
+        raise TypeError("filters must be a LabelFilters or None")
+    active_filters = filters if filters is not None else LabelFilters()
     labels, total = database.query_labels(
+        event_id_contains=active_filters.event_id_contains,
+        is_anomaly=active_filters.is_anomaly,
+        anomaly_type=active_filters.anomaly_type,
         limit=active_pagination.page_size,
         offset=active_pagination.offset,
     )
@@ -419,11 +646,17 @@ def get_performance_trends(
 
 __all__ = [
     "DEFAULT_PAGE_SIZE",
+    "DEFAULT_TELEMETRY_SERIES_INTERVAL",
     "MAX_PAGE_SIZE",
+    "TELEMETRY_SERIES_INTERVALS",
+    "LabelFilters",
     "Page",
     "Pagination",
     "TelemetryFilters",
+    "TelemetrySeriesPoint",
+    "build_label_filters",
     "build_telemetry_filters",
+    "build_telemetry_timeseries",
     "get_overview",
     "get_performance_trends",
     "get_test_run_report",

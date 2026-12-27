@@ -307,6 +307,60 @@ def test_query_labels_pagination_and_empty_database(tmp_path: Path) -> None:
     assert total == 4
 
 
+def test_query_labels_filters_combined_and_validates(tmp_path: Path) -> None:
+    database = TelemetryDatabase(tmp_path / "test.db")
+    events, labels = _sample_events_and_labels()
+    database.insert_events(events)
+    database.insert_labels(labels)
+
+    anomalies, total = database.query_labels(is_anomaly=True)
+    assert anomalies == [labels[1]]
+    assert total == 1
+
+    normal, total = database.query_labels(is_anomaly=False)
+    assert normal == [labels[0], labels[2], labels[3]]
+    assert total == 3
+
+    error_burst, total = database.query_labels(anomaly_type="error_burst")
+    assert error_burst == [labels[1]]
+    assert total == 1
+
+    none_labels, total = database.query_labels(anomaly_type="  none  ")
+    assert none_labels == [labels[0], labels[2], labels[3]]
+    assert total == 3
+
+    matched, total = database.query_labels(
+        event_id_contains="00000",
+        is_anomaly=False,
+        limit=2,
+        offset=1,
+    )
+    assert matched == [labels[2], labels[3]]
+    assert total == 3
+
+    escaped, total = database.query_labels(event_id_contains="%")
+    assert escaped == []
+    assert total == 0
+    escaped_underscore, total = database.query_labels(
+        event_id_contains="EVT_000"
+    )
+    assert escaped_underscore == []
+    assert total == 0
+
+    all_labels, total = database.query_labels(
+        event_id_contains="  ", anomaly_type=" ", is_anomaly=None
+    )
+    assert all_labels == labels
+    assert total == 4
+
+    with pytest.raises(ValueError, match="is_anomaly"):
+        database.query_labels(is_anomaly=1)
+    with pytest.raises(ValueError, match="event_id_contains"):
+        database.query_labels(event_id_contains=123)
+    with pytest.raises(ValueError, match="anomaly_type"):
+        database.query_labels(anomaly_type=123)
+
+
 def _sample_model_metadata(
     run_id: str = "run-1",
     created_at: str = "2026-01-02T03:04:05Z",
