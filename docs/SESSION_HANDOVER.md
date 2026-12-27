@@ -1,6 +1,6 @@
 # SentinelLens Session Handover
 
-Last updated: 2026-12-27 08:40 UTC
+Last updated: 2026-12-27 08:41 UTC
 
 **Roadmap authority:** `docs/SENTINELLENS_MASTER_BLUEPRINT.md` (M0–M19,
 acceptance criteria, approval and handover protocols). This handover records
@@ -11,7 +11,7 @@ the actual local and published state.
 | # | Field | Current value |
 |---|---|---|
 | 1 | Project name | SentinelLens |
-| 2 | Last updated | 2026-12-27 08:40 UTC |
+| 2 | Last updated | 2026-12-27 08:41 UTC |
 | 3 | Current milestone | Milestone 14 — Application Registration and Monitoring Lifecycle (next; Task 14.1 not started). Milestone 13 complete and published. |
 | 4 | Last fully completed task | Task 13.3 — Reproducibility and configuration parity (complete, committed/pushed 2026-12-27). Task 13.2 — Model-run CLI also complete and published. |
 | 5 | Current task status | Tasks 13.2/13.3 and documentation reconciliation committed/pushed 2026-12-27 following explicit owner approval. Task 14.1 not started; awaiting owner approval. |
@@ -20,8 +20,8 @@ the actual local and published state.
 | 8 | Files changed in latest task | Task 13.3: new `tests/test_model_run_parity.py` (3 tests); no production code changed; docs updated (`docs/SENTINELLENS_MASTER_BLUEPRINT.md`, `AGENTS.md`, `PROJECT_STATUS.md`, `README.md`, `docs/SESSION_HANDOVER.md`, `docs/learning_journal.md`). Also published in the same change set: Task 13.2 files and documentation reconciliation. |
 | 9 | Known issues / unresolved work | Milestone 13 is published; Milestones 14–19 are not implemented and Task 14.1 awaits explicit owner approval; see Known issues below for existing limitations. |
 | 10 | Current branch | `main` (tracks `origin/main`) |
-| 11 | Current HEAD commit | The commit containing this handover (see `git log -1` for exact hash); previous published baseline was `f8d7c22` |
-| 12 | Latest published `origin/main` | Same commit as HEAD once pushed (see `git log -1` / `git ls-remote origin refs/heads/main`); previous published baseline was `f8d7c22` (`f8d7c2285be1b6b1fdbc3ec14867d4d20ad3eb28`) |
+| 11 | Current HEAD commit | `52c24d6` (`52c24d6b820a5024a557a1f3776bcc00fab20c3c`, "Add model-run CLI, parity tests, and M0-M19 master blueprint"), followed by this docs-only handover update (see `git log -1`) |
+| 12 | Latest published `origin/main` | `52c24d6` published Tasks 13.2/13.3 on 2026-12-27; `origin/main` then advanced by this docs-only handover commit (verify with `git ls-remote origin refs/heads/main`). Previous baseline was `f8d7c22` |
 | 13 | Working tree clean? | Clean after this commit/push (verify with `git status --short`) |
 | 14 | Latest work committed? | **Yes** — Tasks 13.2/13.3 and documentation reconciliation committed 2026-12-27 following explicit owner approval |
 | 15 | Latest work pushed? | **Yes** — pushed to `origin/main` 2026-12-27 following explicit owner approval (verify with `git ls-remote`) |
@@ -1279,8 +1279,8 @@ sha256sum data/sentinel_lens.db
     `docs/SESSION_HANDOVER.md`, `docs/learning_journal.md`.
   - No application code, dependency, schema, or database was changed by the
     documentation reconciliation.
-  - Published on `origin/main` 2026-12-27; see `git log -1` for the exact
-    publishing commit hash.
+  - Published on `origin/main` in commit `52c24d6`
+    (`52c24d6b820a5024a557a1f3776bcc00fab20c3c`) on 2026-12-27.
 - All pending changes through Task 3.3 were committed and pushed to
   `origin/main` (`6285bfb`) following Task 3.3 verification, as explicitly
   approved by the project owner.

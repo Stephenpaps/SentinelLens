@@ -249,7 +249,7 @@ criteria, and approval/handover rules live in
 
 **Published status (`origin/main`, 2026-12-27):** Milestones 0–13 are
 implemented, verified (**594 passed**), and published following explicit owner
-approval.
+approval (Tasks 13.2/13.3 published in commit `52c24d6`).
 
 - **Milestones 0–9:** foundation, dashboard, machine-learning detection,
   evaluation, local AI explanations, practice website, automatic telemetry

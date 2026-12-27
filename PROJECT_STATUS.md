@@ -65,9 +65,11 @@ acceptance-criteria standards, and approval/handover/Git protocols is
   start.**
 - **Planned/not started:** Milestones 14–19 (approved roadmap baseline in the
   master blueprint; each task requires separate owner approval).
-- **Git state:** this change set was committed and pushed to `main` on
-  2026-12-27 following explicit owner approval; see `git log -1` for the exact
-  publishing commit hash.
+- **Git state:** Tasks 13.2/13.3 and documentation reconciliation were
+  committed and pushed to `main` on 2026-12-27 following explicit owner
+  approval in commit `52c24d6`
+  (`52c24d6b820a5024a557a1f3776bcc00fab20c3c`), followed by a docs-only
+  handover update (see `git log -1`).
 
 ## Current milestone
 
@@ -1106,8 +1108,9 @@ started; their authoritative task-level planning baseline is
   (`tests/test_model_run_parity.py`), and documentation updates (Tasks 13.2/13.3
   docs plus the 2026-12-27 roadmap restoration/master blueprint) were
   **committed and pushed to `origin/main` on 2026-12-27** following explicit
-  owner approval. See `git log -1` for the exact publishing commit hash;
-  the previous published baseline was `f8d7c22`.
+  owner approval in commit `52c24d6`
+  (`52c24d6b820a5024a557a1f3776bcc00fab20c3c`); the previous published baseline
+  was `f8d7c22`.
 
 ## Known issues
 
