@@ -65,10 +65,10 @@ To check that everything works, run:
 python -m pytest -q
 ```
 
-Expected result for the current release:
+Expected result for the current published release:
 
 ```text
-573 passed
+594 passed
 ```
 
 If you prefer not to activate the virtual environment, use
@@ -93,7 +93,12 @@ If you prefer not to activate the virtual environment, use
   number of trees (1-500), random state, and training split fraction
   (0.50-0.95) for the next run. Stored runs never change. After a run, view
   predictions and a scorecard against the answer key (precision, recall,
-  F1-score, confusion matrix, false positives, and false negatives).
+  F1-score, confusion matrix, false positives, and false negatives). The same
+  kind of run can also be started from a terminal with
+  `python -m src.models`, using the same settings as the dashboard (verified
+  by Task 13.3 parity tests). Stored runs never change when you change settings — new settings apply only
+  to the next run, and re-running identical settings reproduces the stored
+  run exactly.
 - **QA reports:** view Playwright test runs, findings, trends, and downloadable
   Markdown/JSON reports.
 - **AI explanation (optional):** for a stored run with predicted anomalies,
@@ -173,6 +178,7 @@ Chrome/Chromium.
 | Generate sample CSVs | `python -m src.data.generate` |
 | Import CSVs into SQLite | `python -m src.data.importer` |
 | Export stored data to CSV | `python -m src.data.export --telemetry-out data/processed/telemetry_export.csv --labels-out data/processed/labels_export.csv` |
+| Run a model from the command line | `python -m src.models --db data/sentinel_lens.db` |
 | Open the dashboard | `streamlit run app.py` |
 | Run tests | `python -m pytest -q` |
 | Run the practice website | `python -m src.demo_app` |
@@ -192,6 +198,9 @@ python -m src.data.importer --telemetry data/raw/telemetry.csv --labels data/raw
 # JSON report or trend output
 python -m src.reports --db data/sentinel_lens.db --run-id <run-id> --format json --output report.json
 python -m src.reports --db data/sentinel_lens.db --trends --format json --output trends.json
+
+# Reproducible model run with custom trees, random state, and split fraction
+python -m src.models --db data/sentinel_lens.db --run-id my-run --n-estimators 100 --random-state 42 --train-fraction 0.80
 ```
 
 The default dataset contains 5,000 traffic events and 5,000 labels, with 250
@@ -218,10 +227,10 @@ be recreated at any time.
   collected request metadata and labels by design.
 - Time-series charts cover only time buckets that contain events, at hourly or
   daily granularity. They are descriptive charts, not anomaly predictions.
-- Model-run controls configure trees, random state, and split fraction only.
-  `max_samples` and `contamination` stay fixed at `auto` so they cannot be
-  tuned against the answer key. There is no model-run command-line tool yet
-  (Milestone 13 Task 13.2).
+- Dashboard and command-line model runs configure trees, random state, and
+  split fraction only. `max_samples` and `contamination` stay fixed at `auto`
+  so they cannot be tuned against the answer key. Model-run configuration does
+  not change stored runs; reusing a run ID with different settings is rejected.
 - Evaluation results are calculated when viewed and are not saved.
 - AI explanations are unverified, not saved, require a local Ollama model, and
   are slow on CPU (about 273 seconds measured for 3 anomalies with `qwen3:8b`).
@@ -234,18 +243,34 @@ be recreated at any time.
 
 ## Project status and roadmap
 
-**Current status:** Milestones 0-12 and Milestone 13 Task 13.1 are complete and
-verified with **573 passing tests** (2026-12-27).
+The full M0–M19 roadmap, architecture, task-level breakdown, acceptance
+criteria, and approval/handover rules live in
+[`docs/SENTINELLENS_MASTER_BLUEPRINT.md`](docs/SENTINELLENS_MASTER_BLUEPRINT.md).
 
-- **Milestones 0-9:** foundation, dashboard, machine-learning detection,
+**Published status (`origin/main`, 2026-12-27):** Milestones 0–13 are
+implemented, verified (**594 passed**), and published following explicit owner
+approval.
+
+- **Milestones 0–9:** foundation, dashboard, machine-learning detection,
   evaluation, local AI explanations, practice website, automatic telemetry
   collection, Playwright QA integration, and reports/trends.
 - **Milestone 10:** canonical CSV export.
 - **Milestone 11:** telemetry time-series charts.
 - **Milestone 12:** filterable evaluation-label explorer.
-- **Milestone 13 — Configurable and Reproducible Model Runs (in progress):**
+- **Milestone 13 — Configurable and Reproducible Model Runs:** complete and
+  published.
   - Task 13.1: dashboard model-run configuration controls — complete.
-  - Task 13.2: model-run command-line tool — next.
+  - Task 13.2: model-run command-line tool (`python -m src.models`) —
+    complete.
+  - Task 13.3: reproducibility and configuration parity — complete (dashboard
+    and command-line runs use the same pipeline and settings, identical
+    settings replay identically, and stored runs stay unchanged).
+
+**Planned, not implemented:** Milestones 14–19 (application registration and
+monitoring lifecycle, monitoring lifecycle/configuration, live monitoring
+dashboard, endpoint-specific baselines and anomaly intelligence, alerting and
+anomaly notifications, end-to-end integration and release readiness). Plans do
+not approve implementation; each task requires explicit owner approval.
 
 Development rules:
 
@@ -254,6 +279,10 @@ Development rules:
 - Keep the model responsible for detection and the AI responsible for
   explanation.
 - Prefer local processing and synthetic data.
+- Use additive, versioned, tested database migrations and preserve historical
+  data.
+- Require explicit owner approval before starting each task and before any
+  commit or push.
 - Add tests for new behaviour and update the project documentation.
 
 ## Technical reference
@@ -285,7 +314,7 @@ SentinelLens/
 ├── README.md                 # This guide
 ├── AGENTS.md                 # Instructions for AI development sessions
 ├── PROJECT_STATUS.md         # Verified current status
-├── docs/                     # Session handover and learning journal
+├── docs/                     # Master blueprint, session handover, learning journal
 ├── data/                     # Local generated CSVs and SQLite DB (ignored)
 ├── artifacts/                # Local model files (ignored)
 ├── src/
@@ -358,13 +387,17 @@ auto-migrated.
 <details>
 <summary>Development notes</summary>
 
-Before changing code, read `AGENTS.md`, `PROJECT_STATUS.md`,
+Before changing code, read `AGENTS.md`,
+`docs/SENTINELLENS_MASTER_BLUEPRINT.md`, `PROJECT_STATUS.md`,
 `docs/SESSION_HANDOVER.md`, and `docs/learning_journal.md`.
 
 - Keep telemetry features, model predictions, and evaluation labels separate.
 - Preserve additive SQLite migrations and duplicate-safe imports.
-- Run the full test suite before calling a change complete.
-- Update all five project documentation files when behaviour or status changes.
+- Run the full test suite and appropriate smoke checks before calling a change
+  complete.
+- Update the project documentation files when behaviour or status changes.
+- Obtain explicit owner approval before starting a task and before any commit
+  or push.
 - Do not commit generated data, databases, virtual environments, or secrets.
 
 </details>

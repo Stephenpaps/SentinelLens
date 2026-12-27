@@ -31,18 +31,50 @@ evidence-grounded local Ollama explanations. Milestone 10 adds canonical CSV
 export for stored telemetry and evaluation labels (CLI and dashboard
 downloads), Milestone 11 adds deterministic UTC hourly/daily telemetry
 time-series aggregation with dashboard charts, and Milestone 12 adds a
-filterable, paginated evaluation-label explorer. Milestone 13 is in progress:
-Task 13.1 adds configurable dashboard model-run controls (trees, random state,
-and chronological split fraction) while keeping `max_samples` and
-`contamination` fixed at `auto`. Milestones 0-9 are complete, verified, and
-published to `origin/main` on 2026-12-24 following explicit user approval.
-Milestones 10-12 and Milestone 13 Task 13.1 are verified with 573 tests
-passing (2026-12-27) and were committed and pushed to `origin/main` on
-2026-12-27 following explicit user approval. README was also rewritten as a
-plain-language guide for non-technical readers.
+filterable, paginated evaluation-label explorer. Milestone 13 adds configurable
+and reproducible model runs: Task 13.1 adds dashboard model-run controls
+(trees, random state, and chronological split fraction) and Task 13.2 adds a
+model-run CLI (`python -m src.models`) with the same bounds, while keeping
+`max_samples` and `contamination` fixed at `auto`. Milestones 0-9 are complete,
+verified, and published to `origin/main` on 2026-12-24 following explicit user
+approval. Milestones 10-12 and Milestone 13 Task 13.1 are verified (573 tests)
+and were committed and pushed to `origin/main` on 2026-12-27 (`f8d7c22`)
+following explicit user approval, together with a plain-language README rewrite
+for non-technical readers. Milestone 13 Tasks 13.2 and 13.3 were implemented,
+verified (**594 tests passing** on 2026-12-27), and committed/pushed to
+`origin/main` on 2026-12-27 following explicit owner approval.
+
+The authoritative roadmap for Milestones 0–19, task-level breakdowns,
+acceptance-criteria standards, and approval/handover/Git protocols is
+`docs/SENTINELLENS_MASTER_BLUEPRINT.md`.
+
+## Executive status (authoritative current state)
+
+- **Current milestone:** Milestone 13 — Configurable and Reproducible Model
+  Runs is complete; Milestone 14 is next (not started).
+- **Last published milestone/task:** Milestones 0–13 (Tasks 13.1–13.3) on
+  `origin/main`, committed/pushed 2026-12-27 following explicit owner approval.
+  Published suite: **594 passed**. (Previous published baseline `f8d7c22`:
+  Milestones 0–12 + Task 13.1, **573 passed**.)
+- **Latest completed task:** Task 13.3 — Reproducibility and configuration
+  parity (published). Task 13.2 — Model-run CLI is likewise published. No
+  production code changed for Task 13.3.
+- **In-progress/uncommitted work:** none for Milestone 13.
+- **Pending/next unstarted task:** Milestone 14 Task 14.1 — Application
+  identity and registration. **Awaiting explicit owner approval; do not
+  start.**
+- **Planned/not started:** Milestones 14–19 (approved roadmap baseline in the
+  master blueprint; each task requires separate owner approval).
+- **Git state:** this change set was committed and pushed to `main` on
+  2026-12-27 following explicit owner approval; see `git log -1` for the exact
+  publishing commit hash.
 
 ## Current milestone
 
+- **Current focus:** **Milestone 14 — Application Registration and Monitoring
+  Lifecycle** is next (Task 14.1 not started, awaiting explicit owner
+  approval). Milestone 13 Tasks 13.1–13.3 are complete and published.
+- **Milestone 0 — Baseline preservation:** complete (published).
 - **Milestone 1 — Telemetry foundation:** complete.
 - **Milestone 2 — Streamlit dashboard:** Tasks 2.1-2.3 complete and verified.
   - Task 2.1 — read-only dashboard query layer and tests: complete.
@@ -160,14 +192,53 @@ plain-language guide for non-technical readers.
     as model inputs.
 - **Milestone 13 — Configurable and reproducible model runs:** in progress.
   - **Task 13.1 — Dashboard model-run configuration controls:** complete
-    (committed/pushed). Bounded controls for Isolation Forest trees (1-500, default 100),
-    random state (0-2^32-1, default 42), and chronological training split
-    fraction (0.50-0.95, default 0.80) are passed to the existing pipeline and
-    stored in model-run metadata. `max_samples` and `contamination` remain
-    fixed at `auto`; stored runs remain immutable; labels are never read.
-  - **Task 13.2 — Model-run CLI:** pending. Run the same label-free pipeline
-    offline with validated configuration flags, require an existing database,
-    and print a stored-run summary.
+    (published in `f8d7c22`). Bounded controls for Isolation Forest trees
+    (1-500, default 100), random state (0-2^32-1, default 42), and
+    chronological training split fraction (0.50-0.95, default 0.80) are passed
+    to the existing pipeline and stored in model-run metadata. `max_samples`
+    and `contamination` remain fixed at `auto`; stored runs remain immutable;
+    labels are never read.
+  - **Task 13.2 — Model-run CLI:** complete (committed/pushed 2026-12-27
+    following explicit owner approval). `python -m src.models` exposes
+    validated `--db`, `--run-id`, `--created-at`, `--n-estimators`/`--trees`,
+    `--random-state`, and `--train-fraction` options with the same dashboard
+    bounds, requires an existing database file with at least three stored
+    events, runs the label-free pipeline, and prints a stored-run summary.
+    Published on `origin/main` 2026-12-27 (the earlier `f8d7c22` baseline
+    recorded this task as pending).
+  - **Task 13.3 — Reproducibility and configuration parity:** complete
+    (committed/pushed 2026-12-27 following explicit owner approval).
+    `tests/test_model_run_parity.py` (3 tests) proves dashboard/CLI use the
+    identical pipeline function and `IsolationForestConfig`/`train_fraction`
+    with `auto` guardrails, identical data/config/run ID/`created_at` replay
+    byte-for-byte identical stored runs/predictions, label-bearing and
+    label-free databases produce identical results, configuration changes
+    affect only new runs, and stored runs remain immutable. No production code
+    changed; model-run comparison workflow documented in the master blueprint.
+- **Milestones 14–19:** planned/not started approved planning baseline:
+  - Milestone 14 — Application registration and monitoring lifecycle (Tasks
+    14.1–14.5): manage multiple monitored applications without mixing
+    telemetry.
+  - Milestone 15 — Monitoring lifecycle and configuration (Tasks 15.1–15.5):
+    start/stop/pause/resume collector lifecycle, configuration, dashboard
+    controls, failure/restart handling.
+  - Milestone 16 — Live monitoring dashboard (Tasks 16.1–16.5): bounded recent
+    queries, configurable refresh, live metrics, endpoint views, application
+    overview/collector status.
+  - Milestone 17 — Endpoint-specific baselines and anomaly intelligence (Tasks
+    17.1–17.5): endpoint/method baseline architecture/calculation, endpoint-
+    aware analysis, baseline-vs-ML dashboard, synthetic validation.
+  - Milestone 18 — Alerting and anomaly notifications (Tasks 18.1–18.5):
+    architecture/severity, evidence-based generation, persistence/lifecycle,
+    dashboard/history, local notifications plus separately approved external
+    integrations.
+  - Milestone 19 — End-to-end integration and release readiness (Tasks
+    19.1–19.5): application-to-report workflow, cross-component regression,
+    performance/reliability validation, installation/configuration/
+    troubleshooting docs, final release verification.
+  Task-level scope, expected files, acceptance criteria, tests, smoke checks,
+  and privacy requirements for M13.3 and M14–M19 are defined in
+  `docs/SENTINELLENS_MASTER_BLUEPRINT.md`.
 
 ## Completed milestones
 
@@ -531,13 +602,18 @@ plain-language guide for non-technical readers.
     database verified unchanged at 5,000 telemetry events, 5,000 labels, and
     0 model runs/predictions.
 
-## Roadmap status (Milestones 4-13)
+## Roadmap status (Milestones 4-19)
 
 Milestones 0-9 are complete, verified, and committed/pushed to `origin/main` on
 2026-12-24 following explicit user approval. Milestones 10-12 and Milestone 13
-Task 13.1 are complete, verified (573 tests passing), and committed/pushed to
-`origin/main` on 2026-12-27 following explicit user approval. Milestone 13
-Task 13.2 is next.
+Task 13.1 are complete, verified (published `f8d7c22` archived suite: 573
+tests passing), and committed/pushed to `origin/main` on 2026-12-27 (`f8d7c22`)
+following explicit user approval. Milestone 13 Tasks 13.2 and 13.3 are
+complete, verified (**594 tests passing**), and committed/pushed to
+`origin/main` on 2026-12-27 following explicit owner approval. Milestones
+14–19 are planned/not
+started; their authoritative task-level planning baseline is
+`docs/SENTINELLENS_MASTER_BLUEPRINT.md`.
 
 - **Milestone 4 — ML Evaluation:** complete.
   - separate evaluation package compares stored predictions with
@@ -611,11 +687,24 @@ Task 13.2 is next.
   - separate dashboard label table and filters that never mix with telemetry
 - **Milestone 13 — Configurable and Reproducible Model Runs:** in progress.
   - **Task 13.1 — Dashboard model-run configuration controls:** complete
-    (committed/pushed); bounded trees (1-500), random state (0-2^32-1), and training
-    split fraction (0.50-0.95) controls; `max_samples`/`contamination` fixed
-    at `auto`; immutable stored runs; labels never read.
-  - **Task 13.2 — Model-run CLI:** pending offline label-free pipeline CLI
-    with validated configuration flags and a stored-run summary.
+    (published in `f8d7c22`); bounded trees (1-500), random state (0-2^32-1),
+    and training split fraction (0.50-0.95) controls; `max_samples`/
+    `contamination` fixed at `auto`; immutable stored runs; labels never read.
+  - **Task 13.2 — Model-run CLI:** complete (committed/pushed 2026-12-27);
+    `python -m src.models` with validated flags matching dashboard bounds,
+    existing-file and minimum-event checks, label-free pipeline execution, and
+    a stored-run summary.
+  - **Task 13.3 — Reproducibility and configuration parity:** complete
+    (committed/pushed 2026-12-27); dashboard/CLI pipeline parity, deterministic
+    byte-identical replay, label-free equivalence, and stored-run immutability
+    verified by `tests/test_model_run_parity.py` (see master blueprint).
+- **Milestones 14–19 — planned/not started:** application registration and
+  monitoring lifecycle; monitoring lifecycle/configuration; live monitoring
+  dashboard; endpoint-specific baselines/anomaly intelligence; alerting/
+  notifications; end-to-end integration/release readiness. Full task breakdown,
+  acceptance criteria, tests, smokes, and privacy checks are in
+  `docs/SENTINELLENS_MASTER_BLUEPRINT.md`; no implementation is approved or
+  claimed.
 
 ## Architectural principles
 
@@ -711,6 +800,41 @@ Task 13.2 is next.
     each, status passed); report CLI rendered comparison with prior run and
     performance trends. A copy of the local database migrated to schema version
     3 while preserving 5,000 telemetry events and 5,000 labels.
+- Verified Milestone 13 Task 13.3 through 3 new tests and the full **594
+  passed** suite (2026-12-27):
+  - `tests/test_model_run_parity.py` (3 tests): dashboard (`AppTest`) and CLI
+    converge on the identical `run_isolation_forest_pipeline` with identical
+    `IsolationForestConfig` (including `auto` guardrails) and
+    `train_fraction`; same data/config/run ID/`created_at` replay produces
+    byte-for-byte identical raw `model_runs`/`model_predictions` rows across a
+    label-bearing dashboard database and a label-free CLI database and on
+    idempotent replay; configuration changes via CLI/dashboard affect only new
+    runs while earlier stored runs/predictions and labels remain unchanged.
+  - Focused parity/CLI/controls/pipeline run: **39 passed**; full suite
+    **594 passed**. Copy smoke on `/tmp/opencode/m133-smoke/copy.db` ran the
+    identical CLI twice (`smoke-parity-1`, 12 trees, random state 9, split
+    0.70) with identical summaries (3,500 training rows, 1,500 predictions, 162
+    predicted anomalies) and exactly one stored run; original database
+    SHA-256 remained
+    `5051af3abe4d5b415663a4a1a47225791ae7237c5fa9fef7dd9bfb1c875ff994`.
+    No production code, dependency, or schema changed.
+- Verified Milestone 13 Task 13.2 through 18 new tests and the full **591
+  passed** suite (2026-12-27):
+  - `tests/test_model_cli.py` (18 tests): custom configuration stored and
+    summarized (UTC-normalized timestamp, `auto` guardrails, training/prediction
+    counts, predictions), dashboard defaults and generated `cli-<UTC>` run ID,
+    label-free equivalence between label-bearing and label-free databases,
+    out-of-range configuration rejection (trees 0/501, random state -1/2^32,
+    split 0.49/0.951/nan/inf), `--trees` alias, missing-file/directory
+    rejection, minimum three-event requirement, idempotent replay plus
+    conflicting-replay rejection, invalid run ID/timestamp rejection, and
+    summary formatter validation.
+  - Focused CLI run: **18 passed**; full suite **591 passed**. CLI smoke on
+    `/tmp/opencode/m13-cli-smoke/copy.db` stored `smoke-cli-1` with 12 trees,
+    random state 9, split 0.70, `auto` guardrails, 3,500 training rows, 1,500
+    predictions, and 162 predicted anomalies; the copy retained 5,000
+    events/labels and the original database SHA-256 remained
+    `5051af3abe4d5b415663a4a1a47225791ae7237c5fa9fef7dd9bfb1c875ff994`.
 - Verified Milestone 13 Task 13.1 through 3 new tests and the full **573
   passed** suite (2026-12-27):
   - `tests/test_model_run_controls.py` (3 tests): default controls store the
@@ -834,12 +958,18 @@ Task 13.2 is next.
   `csv`, `io`, `tempfile`, and `os`, while time-series charts use the existing
   Streamlit `line_chart`. Milestone 13 Task 13.1 added no dependencies and
   reuses `IsolationForestConfig`, `run_isolation_forest_pipeline()`, and
-  Streamlit `number_input` controls.
+  Streamlit `number_input` controls. Task 13.2 also added no dependencies and
+  uses standard-library `argparse` with the same pipeline.
 
 ## Tests
 
-- Latest result: **573 passed** (2026-12-27), command:
-  `.venv/bin/python -m pytest -q`
+- Latest result: **594 passed** (2026-12-27), command:
+  `.venv/bin/python -m pytest -q` (published on `origin/main` 2026-12-27).
+- Previous published baseline: **573 passed** at `f8d7c22` (Milestones 0–12 +
+  Task 13.1); Tasks 13.2 (18 tests) and 13.3 (3 tests) brought the total to 594.
+- Task 13.3 on 2026-12-27 added tests/documentation only (no production-code,
+  dependency, or schema changes); focused run **39 passed**, full suite
+  **594 passed**.
 - Baseline history: the earlier roadmap request cited 97 tests (the Task 2.3
   baseline before the upload-message follow-up); the suite was 103 passing
   before Task 3.1 added 35 focused feature-engineering tests (138 total), Task
@@ -851,8 +981,10 @@ Task 13.2 is next.
   added 60 explanation tests (385 total), Milestone 6 added 95 demo-app
   tests (480 total), Milestones 7-9 added 63 collection/QA/report tests
   (543 total), Milestones 10-12 added 27 export/analytics/label tests
-  (570 total), and Milestone 13 Task 13.1 added 3 model-run-control tests
-  (573 total).
+  (570 total), Milestone 13 Task 13.1 added 3 model-run-control tests
+  (573 total), Milestone 13 Task 13.2 added 18 model-CLI tests
+  (591 total), and Milestone 13 Task 13.3 added 3 model-run parity tests
+  (594 total).
 - Task 2.1 focused result: **41 passed**
   (`tests/test_storage.py tests/test_dashboard_queries.py`)
 - Task 2.2 focused result: **27 passed**
@@ -891,6 +1023,11 @@ Task 13.2 is next.
 - Milestone 13 Task 13.1 focused result: **59 passed** across
   `tests/test_model_run_controls.py`, `tests/test_dashboard_ui.py`, and
   `tests/test_qa_reports.py` (model controls/UI/QA regression)
+- Milestone 13 Task 13.2 focused result: **18 passed**
+  (`tests/test_model_cli.py`)
+- Milestone 13 Task 13.3 focused result: **39 passed** across
+  `tests/test_model_run_parity.py`, `tests/test_model_cli.py`,
+  `tests/test_model_run_controls.py`, and `tests/test_model_pipeline.py`
 - Test files:
   - `tests/test_generate.py` (16 tests)
   - `tests/test_ingestion.py` (10 tests)
@@ -901,6 +1038,8 @@ Task 13.2 is next.
   - `tests/test_dashboard_analytics.py` (10 tests)
   - `tests/test_label_explorer.py` (5 tests)
   - `tests/test_model_run_controls.py` (3 tests)
+  - `tests/test_model_cli.py` (18 tests)
+  - `tests/test_model_run_parity.py` (3 tests)
   - `tests/test_stream_upload.py` (15 tests)
   - `tests/test_dashboard_ui.py` (33 tests)
   - `tests/test_feature_engineering.py` (53 tests)
@@ -957,8 +1096,18 @@ Task 13.2 is next.
   for the current commit hash. No force-push or history rewrite.
 - Current HEAD at the 2026-12-27 session start was `ef28951`. Milestones 10-12
   and Milestone 13 Task 13.1 (including the plain-language README rewrite) were
-  committed and pushed to `origin/main` on 2026-12-27 following explicit user
-  approval. Inspect `git log -1` for the commit hash.
+  committed and pushed to `origin/main` on 2026-12-27 as `f8d7c22` following
+  explicit user approval. Published remote verification on 2026-12-27:
+  `git ls-remote origin refs/heads/main` returned
+  `f8d7c2285be1b6b1fdbc3ec14867d4d20ad3eb28`, and remote copies of the five
+  project-memory files matched local committed `HEAD:f8d7c22`.
+- Milestone 13 Task 13.2 (`src/models/cli.py`, `src/models/__main__.py`,
+  `tests/test_model_cli.py`), Task 13.3 tests
+  (`tests/test_model_run_parity.py`), and documentation updates (Tasks 13.2/13.3
+  docs plus the 2026-12-27 roadmap restoration/master blueprint) were
+  **committed and pushed to `origin/main` on 2026-12-27** following explicit
+  owner approval. See `git log -1` for the exact publishing commit hash;
+  the previous published baseline was `f8d7c22`.
 
 ## Known issues
 
@@ -1003,9 +1152,14 @@ Task 13.2 is next.
   (0-2^32-1, default 42), and chronological training split fraction
   (0.50-0.95, default 0.80); `max_samples` and `contamination` remain fixed at
   `auto`, controls apply only to the next new run, and stored runs remain
-  immutable. There is no model-run CLI yet (Task 13.2), and `max_samples`/
-  `contamination` tuning is intentionally unavailable to avoid label-tuned
-  configuration. Artifact files use joblib/pickle serialization and must only
+  immutable. Milestone 13 Task 13.2 adds `python -m src.models` with the same
+  validated bounds, an existing-database-file check, a minimum three-event
+  check, optional `--run-id` (default `cli-<UTC timestamp>`) and `--created-at`
+  for reproducible replays, label-free pipeline execution, and a stored-run
+  summary; replaying the same run ID with identical settings is idempotent and
+  conflicting settings are rejected. `max_samples`/`contamination` tuning is
+  intentionally unavailable to avoid label-tuned configuration. Artifact files
+  use joblib/pickle serialization and must only
   be loaded from trusted local sources; schema versioning is currently version
   1 and scikit-learn version compatibility is recorded but not auto-migrated.
 - Milestone 5 adds local-only Ollama explanations in `src/llm/` and a grounded
@@ -1039,8 +1193,15 @@ Task 13.2 is next.
   production defects.
 - The published commits use the existing local placeholder Git author
   `Your Name <you@example.com>`; history was not rewritten.
+- Planned roadmap scope in `docs/SENTINELLENS_MASTER_BLUEPRINT.md` for
+  Milestones 14–19 is not implemented. Do not claim those features exist;
+  implementation requires explicit task-by-task owner approval. Milestone 13
+  Tasks 13.1–13.3 are complete and published.
 
 ## Next milestone
+
+The authoritative M0–M19 roadmap and task breakdowns are in
+`docs/SENTINELLENS_MASTER_BLUEPRINT.md`.
 
 **Milestone 5 — Ollama AI Explanations:** complete.
 
@@ -1054,17 +1215,36 @@ Task 13.2 is next.
 **Milestone 11 — Telemetry Time-Series Analytics:** complete
 (committed/pushed).
 **Milestone 12 — Evaluation-Label Explorer:** complete (committed/pushed).
-**Milestone 13 — Configurable and Reproducible Model Runs:** in progress.
+**Milestone 13 — Configurable and Reproducible Model Runs:** complete
+(committed/pushed 2026-12-27 following explicit owner approval).
 - **Task 13.1 — Dashboard model-run configuration controls:** complete
-  (committed/pushed).
-- **Task 13.2 — Model-run CLI:** next.
+  (committed/pushed, `f8d7c22`).
+- **Task 13.2 — Model-run CLI:** complete (committed/pushed 2026-12-27).
+- **Task 13.3 — Reproducibility and configuration parity:** complete
+  (committed/pushed 2026-12-27). No production code changed.
+**Milestones 14–19:** planned/not started approved roadmap baseline:
+- M14 Application registration and monitoring lifecycle
+- M15 Monitoring lifecycle and configuration
+- M16 Live monitoring dashboard
+- M17 Endpoint-specific baselines and anomaly intelligence
+- M18 Alerting and anomaly notifications
+- M19 End-to-end integration and release readiness
 
 ## Immediate next task
 
 Milestones 0-9 are implemented, tested, documented, and committed/pushed to
 `origin/main` on 2026-12-24 following explicit user approval. Milestones 10-12
-and Milestone 13 Task 13.1 are implemented, tested (573 passed), documented,
-and committed/pushed to `origin/main` on 2026-12-27 following explicit user
-approval. The next task is **Milestone 13 Task 13.2 — model-run CLI**:
-implement `python -m src.models` with validated configuration flags,
-existing-database requirement, and a stored-run summary without reading labels.
+and Milestone 13 Task 13.1 are implemented, tested (published `f8d7c22` archived
+suite: 573 passed), documented, and committed/pushed to `origin/main` on
+2026-12-27 as `f8d7c22` following explicit user approval. Milestone 13 Tasks
+13.2 and 13.3 are implemented, verified (**594 passed**, 2026-12-27), and
+committed/pushed to `origin/main` on 2026-12-27 following explicit owner
+approval, together with the roadmap-restoration/documentation reconciliation.
+Task 13.3 changed tests/documentation only.
+
+**Exact next unstarted task:** Milestone 14 Task 14.1 — Application identity
+and registration. **Entry point:** read Task 14.1 in
+`docs/SENTINELLENS_MASTER_BLUEPRINT.md`, then inspect `src/data/storage.py`,
+`src/data/ingestion.py`, and the existing test/database conventions; baseline
+command `.venv/bin/python -m pytest -q`. **Status:** awaiting explicit owner
+approval — do not implement without approval.

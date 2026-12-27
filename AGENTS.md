@@ -1,5 +1,14 @@
 # SentinelLens — AI Development Instructions
 
+## Roadmap authority
+
+The authoritative product vision, complete M0–M19 roadmap, task-level
+breakdown, acceptance-criteria standard, approval protocol, and handover/Git
+rules live in **`docs/SENTINELLENS_MASTER_BLUEPRINT.md`**. Read it before
+planning or implementing any task. Other documents summarize or link to the
+blueprint; if roadmap details conflict, the blueprint and actual verified Git
+state govern, and the discrepancy must be reported before changes.
+
 ## What SentinelLens is
 
 SentinelLens is a local, privacy-conscious software QA anomaly monitoring
@@ -9,7 +18,8 @@ grounded explanations to demonstrate an end-to-end telemetry monitoring
 workflow.
 
 The project is a teaching/learning project. Development must proceed in small,
-verified increments with clear explanations.
+verified increments with clear explanations, explicit task-by-task owner
+approval, and accurate project-memory updates.
 
 ## Project objectives and architecture
 
@@ -152,24 +162,47 @@ waiting for approval where required.
   - `LabelFilters`/`build_label_filters()` and filtered
     `query_evaluation_labels()`; separate dashboard label filters, pagination,
     and label-only table
-- **Milestone 13:** Configurable and reproducible model runs — in progress:
+- **Milestone 13:** Configurable and reproducible model runs — complete
+  (committed/pushed 2026-12-27 following explicit owner approval):
   - **Task 13.1 — Dashboard model-run configuration controls:** complete
-    (committed/pushed). Bounded controls for Isolation Forest trees (1-500, default 100),
-    random state (0-2^32-1, default 42), and chronological training split
-    fraction (0.50-0.95, default 0.80) are passed to the existing pipeline and
-    stored in run metadata. `max_samples` and `contamination` stay fixed at
-    `auto`; stored runs remain immutable; labels are never read.
-  - **Task 13.2 — Model-run CLI:** pending. Run the same label-free pipeline
-    offline with validated configuration flags, require an existing database,
-    and print a stored-run summary.
+    (committed/pushed, `f8d7c22`). Bounded controls for Isolation Forest trees
+    (1-500, default 100), random state (0-2^32-1, default 42), and
+    chronological training split fraction (0.50-0.95, default 0.80) are passed
+    to the existing pipeline and stored in run metadata. `max_samples` and
+    `contamination` stay fixed at `auto`; stored runs remain immutable; labels
+    are never read.
+  - **Task 13.2 — Model-run CLI:** complete (committed/pushed 2026-12-27
+    following explicit owner approval). `python -m src.models` exposes
+    validated `--db`, `--run-id`, `--created-at`, `--n-estimators`/`--trees`,
+    `--random-state`, and `--train-fraction` options with the same dashboard
+    bounds, requires an existing database file with at least three stored
+    events, runs the label-free pipeline, and prints a stored-run summary.
+  - **Task 13.3 — Reproducibility and configuration parity:** complete
+    (committed/pushed 2026-12-27 following explicit owner approval).
+    `tests/test_model_run_parity.py` proves dashboard/CLI pipeline and
+    configuration parity, byte-identical deterministic replay, label-free
+    equivalence, and stored-run immutability. No production code changed.
+- **Milestones 14–19:** planned/not started approved roadmap baseline:
+  - M14 Application registration and monitoring lifecycle
+  - M15 Monitoring lifecycle and configuration
+  - M16 Live monitoring dashboard
+  - M17 Endpoint-specific baselines and anomaly intelligence
+  - M18 Alerting and anomaly notifications
+  - M19 End-to-end integration and release readiness
+  Task-level breakdown, expected files, acceptance criteria, tests, smokes, and
+  privacy checks are defined in `docs/SENTINELLENS_MASTER_BLUEPRINT.md`. Do not
+  implement them without explicit task-by-task owner approval.
 
 All Milestones 0-9 are complete and were committed/pushed to `origin/main` on
 2026-12-24 following explicit user approval after verification. Milestones
-10-12 and Milestone 13 Task 13.1 are implemented and verified (573 tests
-passing on 2026-12-27) and were committed/pushed to `origin/main` on
-2026-12-27 following explicit user approval, including a plain-language README
-rewrite for non-technical readers. Milestone 13 Tasks 13.2+ are not
-implemented; do not claim unimplemented future work exists.
+10-12 and Milestone 13 Task 13.1 are implemented and verified (published
+`f8d7c22` archived suite: 573 passed on 2026-12-27) and were committed/pushed
+to `origin/main` on 2026-12-27 as `f8d7c22` following explicit user approval,
+including a plain-language README rewrite for non-technical readers. Milestone
+13 Tasks 13.2 and 13.3 are implemented, verified (594 passed on 2026-12-27),
+and were committed/pushed to `origin/main` on 2026-12-27 following explicit
+owner approval. Milestones 14–19 are not implemented; do not claim
+unimplemented future work exists.
 
 ## Important implementation decisions
 
@@ -370,6 +403,15 @@ implemented; do not claim unimplemented future work exists.
   `run_isolation_forest_pipeline()`, stored run metadata records the chosen
   values, stored runs remain immutable, and evaluation labels are never read
   during training or prediction.
+- Milestone 13 Task 13.2 in `src/models/cli.py` and `src/models/__main__.py`
+  exposes `python -m src.models` with the same tree/random-state/split bounds
+  as the dashboard, requires an existing database file with at least three
+  events, delegates to the same label-free `run_isolation_forest_pipeline()`
+  with `max_samples`/`contamination` fixed at `auto`, and prints a stored-run
+  summary (run ID, UTC created-at, model type, settings, training rows,
+  predictions, predicted anomalies). `--run-id` defaults to a UTC timestamped
+  `cli-<timestamp>` ID; `--created-at` supports reproducible replays; identical
+  replay is idempotent and conflicting settings for an existing run ID fail.
 
 ## Development principles
 
@@ -400,8 +442,105 @@ Additional rules:
 - Do not fabricate evidence, test results, or model evaluation results.
 - Never expose credentials, tokens, private information, or proprietary data.
 - Maintain `PROJECT_STATUS.md`, `docs/SESSION_HANDOVER.md`,
-  `docs/learning_journal.md`, `AGENTS.md`, and `README.md` as the project
-  evolves.
+  `docs/learning_journal.md`, `AGENTS.md`, `README.md`, and
+  `docs/SENTINELLENS_MASTER_BLUEPRINT.md` as the project evolves.
+
+## Mandatory acceptance criteria for every task
+
+Every task plan and completion report must define and verify:
+
+1. Clear purpose.
+2. Defined scope (including exclusions).
+3. Dependencies.
+4. Expected files.
+5. Acceptance criteria.
+6. Unit tests.
+7. Integration tests where necessary.
+8. Smoke-test instructions (using `/tmp/opencode` copies or isolated
+   resources, never modifying `data/sentinel_lens.db`).
+9. Privacy and data-integrity checks where applicable.
+10. Definition of Done.
+
+A task is complete only after its acceptance criteria pass. If tests fail,
+identify root cause, fix only the current approved task, add regression
+coverage, rerun focused tests, and rerun the full suite before proceeding. A
+passing test suite alone does not prove integration works; smoke checks are
+also required.
+
+## Approval-gated workflow
+
+Required process for all future development:
+
+```text
+INSPECT → PLAN → REQUEST APPROVAL → IMPLEMENT → TEST → FIX → VERIFY → DOCUMENT → REPORT → STOP
+```
+
+- Do not begin an unapproved task.
+- Approval of one task does not approve the next task; approval of one
+  milestone does not approve the next milestone.
+- Discussion, questions, or silence are not approval.
+- If a task reveals a need for scope change, stop and explain it; wait for
+  explicit owner approval.
+- After reporting a completed task, stop and await the next explicit approval.
+- Never claim tests passed, smokes succeeded, or pushes completed without
+  verifying and reporting actual evidence.
+
+## Documentation and handover requirements
+
+- `docs/SENTINELLENS_MASTER_BLUEPRINT.md` is the authoritative roadmap source
+  (M0–M19) and must contain product vision, target architecture, component
+  responsibilities, data flow, full milestone/task breakdown, acceptance
+  criteria, approval protocol, and handover/Git rules.
+- `PROJECT_STATUS.md` must contain current milestone, completed tasks,
+  in-progress task, pending tasks, full milestone roadmap summary, actual test
+  count/date, verified implementation, known limitations, current Git
+  publication status, and exact next task.
+- `docs/SESSION_HANDOVER.md` is the most important continuity document and must
+  always include all 18 required fields: project name; last updated date/time;
+  current milestone; last fully completed task; current task status; last
+  verified full-suite result; last successful integration/smoke result; files
+  changed in latest task; known issues/unresolved work; current branch; current
+  HEAD hash; latest published `origin/main` hash; clean/dirty working tree;
+  committed status; pushed status; exact next task ID/name; exact command/entry
+  point to begin it; and whether it is awaiting owner approval.
+- Never use vague handover text such as "continue ML development"; name the
+  exact task and first action.
+- `docs/learning_journal.md` records architecture decisions, technical lessons,
+  design reasons, verification outcomes, and important limitations.
+- `README.md` must accurately describe actual behavior and clearly separate
+  available features from planned features, installation, running, tests, and
+  privacy boundaries; link to the master blueprint instead of duplicating a
+  conflicting roadmap copy.
+- Update all affected documents whenever behaviour, milestones, tests, or
+  publication status change.
+
+## Commit and push handover protocol
+
+Before a commit: verify acceptance criteria; run the full test suite; run
+`git diff --check`; update `PROJECT_STATUS.md`, `docs/SESSION_HANDOVER.md`, and
+`docs/learning_journal.md` if needed; ensure the handover names the exact next
+task; inspect staged/unstaged changes; report proposed commit contents; and wait
+for explicit commit approval.
+
+Immediately after a commit: verify commit success and exact hash, verify branch
+and working-tree state, update `docs/SESSION_HANDOVER.md` with the new HEAD and
+`PROJECT_STATUS.md` with committed status, and report whether changes are local
+or pushed.
+
+Immediately after a push: verify push success and that local HEAD matches
+`origin/main` when pushing main; update `docs/SESSION_HANDOVER.md` with the
+published hash and `PROJECT_STATUS.md` with publication status; record the
+published milestone/task, exact next task, and current test count/verification
+date. Never claim a push succeeded without checking remote state.
+
+If documentation/handover changes are needed after a commit or push, keep them
+safe and report whether they are uncommitted and unpublished; do not create
+extra commits or pushes without owner permission.
+
+If the owner manually commits or pushes, inspect Git history and remote status
+first at the next session, reconcile all project documents with actual Git
+state, and update the handover before new work. Never assume an existing
+handover is accurate.
 
 ## Machine learning requirements
 
@@ -440,35 +579,40 @@ Additional rules:
   `python -m pytest -q` (with `.venv` active, or `.venv/bin/python -m pytest -q`).
 - Verify documented commands against the actual implementation.
 - Never claim tests passed without running them.
-- Current documented baseline: 573 tests passing (Milestones 10-12 and
-  Milestone 13 Task 13.1 complete and pushed on 2026-12-27). The Task 2.3
-  baseline before the upload-message follow-up was 97
-  tests; after that follow-up it was 103 tests, after Task 3.1 it was 138
-  tests, after Task 3.2 it was 212 tests, after Task 3.3 it was 228 tests,
-  after Task 3.4 it was 271 tests, after Task 3.5 it was 306 tests, after
-  Milestone 4 evaluation it was 325 tests, Milestone 5 explanations added 60
-  tests for 385 total, Milestone 6 demo-app tests added 95 tests for 480
-  total, Milestones 7-9 added 63 collection/QA/report tests for 543 total,
-  Milestones 10-12 added 27 export/analytics/label-explorer tests for 570
-  total, and Milestone 13 Task 13.1 added 3 model-run-control tests for 573
-  total.
+- Current documented baseline: **594 passed** for published `origin/main`
+  (Milestones 0–13, verified 2026-12-27 and committed/pushed following explicit
+  owner approval). The previous published baseline at `f8d7c22` was **573
+  passed** (verified from an archive of that commit on 2026-12-27). The Task 2.3
+  baseline before the upload-message follow-up was 97 tests; after that
+  follow-up it was 103 tests, after Task 3.1 it was 138 tests, after Task 3.2
+  it was 212 tests, after Task 3.3 it was 228 tests, after Task 3.4 it was 271
+  tests, after Task 3.5 it was 306 tests, after Milestone 4 evaluation it was
+  325 tests, Milestone 5 explanations added 60 tests for 385 total, Milestone 6
+  demo-app tests added 95 tests for 480 total, Milestones 7-9 added 63
+  collection/QA/report tests for 543 total, Milestones 10-12 added 27
+  export/analytics/label-explorer tests for 570 total, Milestone 13 Task 13.1
+  added 3 model-run-control tests for 573 total, Milestone 13 Task 13.2
+  added 18 model-CLI tests for 591 total, and Milestone 13 Task 13.3 added
+  3 model-run parity tests for 594 total.
 
 ## How to resume work in a new session
 
 Whenever a new OpenCode session starts:
 
 1. Read `AGENTS.md`.
-2. Read `PROJECT_STATUS.md`.
-3. Read `docs/SESSION_HANDOVER.md`.
-4. Read `docs/learning_journal.md`.
-5. Inspect the current Git branch, status, and latest commit.
-6. Inspect the actual code before making assumptions.
-7. Identify the exact unfinished task.
-8. Continue from the last verified stopping point rather than restarting
-   completed work.
+2. Read `docs/SENTINELLENS_MASTER_BLUEPRINT.md`.
+3. Read `PROJECT_STATUS.md`.
+4. Read `docs/SESSION_HANDOVER.md`.
+5. Read `docs/learning_journal.md`.
+6. Inspect the current Git branch, status, latest local commit, and remote
+   `origin/main` state; compare local and published state.
+7. Inspect the actual code before making assumptions.
+8. Identify the exact unfinished task and whether it is awaiting approval.
+9. Continue only from the last verified stopping point; never restart completed
+   work or start an unapproved task.
 
 Do not ask the user to repeat information already documented in these files.
 If the repository state conflicts with these documents, report the discrepancy
 before making changes. At the end of every working session, update
 `PROJECT_STATUS.md`, `docs/SESSION_HANDOVER.md`, `docs/learning_journal.md`,
-`AGENTS.md`, and `README.md` as appropriate.
+`AGENTS.md`, `README.md`, and the master blueprint as appropriate.

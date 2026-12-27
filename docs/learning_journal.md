@@ -1707,4 +1707,273 @@ components. The local `data/sentinel_lens.db` was not modified (SHA-256 still
 
 Milestone 13 Task 13.1 was **committed and pushed to `origin/main`** on
 2026-12-27 following explicit user approval, together with Milestones 10-12
-and a plain-language README rewrite. Task 13.2 is next.
+and a plain-language README rewrite (`f8d7c22`).
+
+## Milestone 13 Task 13.2: Model-run CLI (2026-12-27)
+
+### Problem
+
+The label-free pipeline was available through Python and the dashboard, but
+there was no offline way to store a reproducible model run with explicit
+configuration. Task 13.2 adds an offline interface by exposing the same
+pipeline as `python -m src.models`. (Milestone 13 remains in progress until
+Task 13.3 and the approval-gated publication of Task 13.2 are complete.)
+
+### Approach
+
+- Added `src/models/cli.py` with `build_parser()`, `_validate_configuration()`,
+  `format_model_run_summary()`, and `main()`, plus `src/models/__main__.py` for
+  `python -m src.models`.
+- Flags mirror the dashboard bounds:
+  - `--db` defaults to `DEFAULT_DATABASE_PATH` and must be an existing file
+    (never created if missing);
+  - `--run-id` is optional (default unique UTC `cli-<YYYYMMDDTHHMMSSffffffZ>`);
+  - `--created-at` is optional for reproducible replays (UTC-normalized by the
+    existing pipeline);
+  - `--n-estimators`/`--trees` (1-500, default 100), `--random-state`
+    (0-2^32-1, default 42), and `--train-fraction` (0.50-0.95, default 0.80).
+- Rejected out-of-range or non-finite configuration values with exit code 2
+  before opening the database, and required at least three stored telemetry
+  events.
+- Delegated to the existing `run_isolation_forest_pipeline()` with
+  `IsolationForestConfig` and `train_fraction`; `max_samples` and
+  `contamination` stay fixed at `auto` and evaluation labels are never read.
+- Printed a stored-run summary: run ID, created-at, model type, requested
+  settings, training split fraction, training rows, predictions, and predicted
+  anomalies. Identical replay is idempotent; conflicting settings for an
+  existing run ID fail.
+
+Data flow:
+
+```text
+argparse flags
+    │  (bounded trees/random-state/split-fraction, existing DB check)
+    ▼
+IsolationForestConfig + train_fraction
+    │
+    ▼
+run_isolation_forest_pipeline()
+    ├── reads stored telemetry only (never labels)
+    └── stores immutable run + predictions -> printed summary
+```
+
+### Tests and verification
+
+Added `tests/test_model_cli.py` (18 tests) covering custom run storage and
+summary output, defaults and generated run IDs, label-free equivalence,
+out-of-range configuration including `nan`/`inf`, the `--trees` alias,
+missing-file/directory rejection, minimum event count, idempotent and
+conflicting replays, invalid run ID/timestamp handling, and formatter
+validation.
+
+Commands and results (2026-12-27):
+
+```bash
+.venv/bin/python -m pytest -q tests/test_model_cli.py
+# 18 passed
+.venv/bin/python -m pytest -q
+# 591 passed
+git diff --check
+# clean
+```
+
+CLI smoke on `/tmp/opencode/m13-cli-smoke/copy.db` (copy of the local
+5,000-event database) stored `smoke-cli-1` with 12 trees, random state 9,
+split fraction 0.70, `auto` guardrails, 3,500 training rows, 1,500
+predictions, and 162 predicted anomalies; the copy retained 5,000 events and
+5,000 labels. No new dependencies were added and the original
+`data/sentinel_lens.db` SHA-256 stayed
+`5051af3abe4d5b415663a4a1a47225791ae7237c5fa9fef7dd9bfb1c875ff994`.
+
+### Decisions and learned concepts
+
+- A CLI should validate bounds before touching SQLite so invalid invocations
+  cannot accidentally create or mutate a database.
+- Reusing the exact pipeline and `IsolationForestConfig` keeps dashboard and
+  CLI behavior aligned; storing `training_row_count` and `prediction_count`
+  already makes results comparable across interfaces.
+- Deterministic `--run-id` plus `--created-at` enables reproducible replays;
+  the storage layer's existing idempotent/conflict semantics prevent silently
+  overwriting a stored run.
+- Restricting configuration to trees, random state, and split fraction keeps
+  label-tuned settings (`max_samples`, `contamination`) out of both interfaces.
+
+Milestone 13 Task 13.2 changes are **uncommitted and unpushed** pending explicit
+user approval. Milestone 13 remains in progress: Task 13.3 (reproducibility and
+configuration parity) is planned and awaiting approval, and Task 13.2 still
+needs owner approval for commit/push.
+
+## Roadmap restoration and project-memory reconciliation (2026-12-27)
+
+### Context and problem
+
+Inspection of the repository on 2026-12-27 found a mismatch between the local
+working tree and published GitHub state:
+
+- Local `main` and `origin/main` were both `f8d7c22`
+  (`f8d7c2285be1b6b1fdbc3ec14867d4d20ad3eb28`).
+- An isolated `git archive` of published `f8d7c22` ran the full suite at
+  **573 passed**, confirming Milestones 0–12 and Task 13.1 were published.
+- The local working tree also held uncommitted Task 13.2 work
+  (`src/models/cli.py`, `src/models/__main__.py`, `tests/test_model_cli.py`)
+  and verified at **591 passed**.
+- Project documents stopped at Milestone 13/M14 undefined, lacked the approved
+  Task 13.3 and Milestones 14–19 planning baseline, had no master blueprint,
+  and did not consistently distinguish published state from uncommitted local
+  state or require explicit task-level approval and handover fields.
+
+### Approach and architecture decisions
+
+- Added `docs/SENTINELLENS_MASTER_BLUEPRINT.md` as the single authoritative
+  roadmap and architecture document: product vision, architecture principles,
+  target component map, data flow, full M0–M19 milestone/task breakdown with
+  purpose/scope/dependencies/expected files/acceptance criteria/tests/smoke/
+  privacy checks/Definition of Done, plus approval and Git handover protocols.
+- Recorded the approved roadmap baseline without renumbering or removing
+  completed milestones:
+  - M13 adds Task 13.3 reproducibility/configuration parity.
+  - M14 application registration and monitoring lifecycle (14.1–14.5).
+  - M15 monitoring lifecycle and configuration (15.1–15.5).
+  - M16 live monitoring dashboard (16.1–16.5).
+  - M17 endpoint-specific baselines and anomaly intelligence (17.1–17.5).
+  - M18 alerting and anomaly notifications (18.1–18.5).
+  - M19 end-to-end integration and release readiness (19.1–19.5).
+- Preserved the core boundaries in the blueprint and project memory: SQLite is
+  canonical; CSV import/export remain supported; labels never enter model
+  features, training, alerts, or LLM evidence; Isolation Forest/approved ML
+  detect while Ollama explains only; privacy-safe telemetry only; additive
+  versioned migrations preserve historical data; no silent ML/feature changes;
+  M17 alternatives must be compared and architecturally approved first; M18
+  must prevent duplicate alerts/flooding and external integrations require
+  separate approval.
+- Updated `AGENTS.md` with permanent approval-gated workflow
+  (`INSPECT → PLAN → REQUEST APPROVAL → IMPLEMENT → TEST → FIX → VERIFY →
+  DOCUMENT → REPORT → STOP`), task acceptance standard, Git safety, and
+  documentation/handover requirements.
+- Updated `PROJECT_STATUS.md` with an executive state section, full M0–M19
+  roadmap summary, local-versus-published test baselines, accurate Git
+  publication status, limitations, and the exact next task/entry point.
+- Added the 18-field handover control panel to `docs/SESSION_HANDOVER.md` with
+  exact date/time, branch, local HEAD, published origin/main hash, dirty-tree
+  status, committed/pushed status, changed files, next task, entry point, and
+  pending-approval state.
+- Updated `README.md` to describe the published release versus local
+  uncommitted Task 13.2, link the master blueprint, separate available from
+  planned features, and state the correct published (`573 passed`) and local
+  (`591 passed`) test expectations.
+
+### Why no implementation changes
+
+This work was documentation-only. Task 13.2 was not implemented, edited,
+committed, or pushed during this task; it already existed as uncommitted work
+from the prior session. No application code, dependencies, schema, or database
+was changed, and nothing was committed or pushed.
+
+### Verification
+
+- Published `f8d7c22` archive full suite: **573 passed** (2026-12-27).
+- Local working-tree full suite: **591 passed** (2026-12-27); re-verified
+  during documentation reconciliation.
+- Remote `refs/heads/main` matched local HEAD `f8d7c22`; remote copies of the
+  five committed project-memory files matched local committed hashes.
+- Original `data/sentinel_lens.db` SHA-256 remained
+  `5051af3abe4d5b415663a4a1a47225791ae7237c5fa9fef7dd9bfb1c875ff994`.
+- Documentation-link/content checks and `git diff --check` run for this
+  documentation-only task; results recorded in the final report.
+
+### Limitations and unresolved work
+
+- Task 13.2 and this documentation reconciliation are uncommitted and
+  unpushed; published `origin/main` still reports Task 13.2 pending at
+  `f8d7c22` and its published suite remains 573 tests.
+- Task 13.3 and Milestones 14–19 are planning-only; none are implemented.
+- Owner approval is required before committing/pushing Task 13.2 and the
+  documentation changes, and separately before starting Task 13.3.
+- Synthetic data remains a limitation: anomalies are practice scenarios, not
+  production defects, and the dashboard has no authentication.
+
+## Milestone 13 Task 13.3: Reproducibility and configuration parity (2026-12-27)
+
+### Problem
+
+Tasks 13.1 (dashboard controls) and 13.2 (CLI) both claimed to run the same
+label-free pipeline with the same bounds, but nothing proved cross-interface
+parity: that both entry points pass identical `IsolationForestConfig` and
+`train_fraction` (with `max_samples`/`contamination` fixed at `auto`), that
+identical data/configuration/run ID/`created_at` reproduce identical stored
+runs, or that changing configuration never alters previously stored runs.
+
+### Approach
+
+- Inspected `src/models/pipeline.py`, `src/models/cli.py`,
+  `src/dashboard/ui.py`, `src/models/isolation_forest.py`, and
+  `src/data/storage.py`. Both interfaces already delegated to the identical
+  `run_isolation_forest_pipeline` function with equivalent validated bounds, so
+  no production gap existed and no production code was changed.
+- Added `tests/test_model_run_parity.py` (3 tests):
+  1. Module-identity checks plus captured pipeline calls from Streamlit
+     `AppTest` and CLI `main` prove identical config/`train_fraction`/`auto`
+     guardrails.
+  2. A dashboard run on a label-bearing database replayed through the CLI on a
+     label-free copy (same run ID/`created_at`/config) produces byte-for-byte
+     identical raw `model_runs` and `model_predictions` rows; replay is
+     idempotent with identical printed summary.
+  3. CLI then dashboard configuration changes create only new runs; raw rows
+     for earlier runs and all labels remain unchanged, and the dashboard table
+     shows all three runs with their own configurations.
+- Documented the model-run comparison workflow in the master blueprint
+  (Task 13.3): compare `get_model_run`/`fetch_model_predictions` fields,
+  reproduce deterministically with fixed `--run-id`/`--created-at`, and smoke
+  only on `/tmp/opencode` copies.
+
+### Tests and verification
+
+```bash
+.venv/bin/python -m pytest -q tests/test_model_run_parity.py \
+  tests/test_model_cli.py tests/test_model_run_controls.py \
+  tests/test_model_pipeline.py
+# 39 passed
+.venv/bin/python -m pytest -q
+# 594 passed
+```
+
+CLI smoke on `/tmp/opencode/m133-smoke/copy.db` executed the identical
+`smoke-parity-1` run twice (12 trees, random state 9, split 0.70): identical
+summaries (3,500 training rows, 1,500 predictions, 162 predicted anomalies),
+exactly one stored run, copy retained 5,000 events/labels. Original
+`data/sentinel_lens.db` SHA-256 remained
+`5051af3abe4d5b415663a4a1a47225791ae7237c5fa9fef7dd9bfb1c875ff994`.
+
+### Decisions and learned concepts
+
+- Parity is a property of the shared pipeline plus identical call-site
+  arguments; asserting function identity and capturing both call sites catches
+  drift that per-interface tests cannot.
+- Byte-for-byte raw-row comparison (including float anomaly scores) is a
+  stronger reproducibility check than comparing displayed counts, and it works
+  because training uses `n_jobs=1` with an explicit random state.
+- Stored-run immutability is enforced by storage semantics (idempotent
+  identical replay, conflicting replay rejected); configuration controls are
+  therefore safe to change — they only describe the next run.
+- Label-free equivalence across interfaces reconfirms that labels never enter
+  training, prediction, or stored model outputs.
+
+### Limitations and unresolved work
+
+- Task 13.3 changes were subsequently committed and pushed to `main` on
+  2026-12-27 following explicit owner approval, together with Task 13.2 and
+  the documentation reconciliation.
+- Determinism is verified for identical data/configuration/environment;
+  cross-version scikit-learn reproducibility is not claimed.
+- Next unstarted task is Milestone 14 Task 14.1, awaiting explicit approval.
+
+### Publication (2026-12-27)
+
+Following explicit project-owner approval, Tasks 13.2 and 13.3, the parity
+tests, and the 2026-12-27 documentation reconciliation (master blueprint and
+project-memory updates) were committed and pushed to `main` (`origin/main`).
+Verified before commit: focused **39 passed**, full suite **594 passed**,
+`git diff --check` clean, and original `data/sentinel_lens.db` SHA-256
+unchanged. `README.md` and `docs/SESSION_HANDOVER.md` were updated to record
+this published/done status; see `git log -1` for the exact publishing commit
+hash.
